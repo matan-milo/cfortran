@@ -39,6 +39,17 @@ __global__ void vec_sqr(T *vecIn, T *vecOut, int len)
 // 4. (extraPoints[0] < 0) and there exists a zeroIndex such as (extraPoints[zeroIndex] == 0).
 
 #define MAX_EXTRA_POINTS 5
+#define MAX_GRID_FLAT_LEN 20000000
+
+struct ExtraPointsData 
+{
+    int at[MAX_EXTRA_POINTS];
+};
+
+struct CCData
+{
+    double at[MAX_EXTRA_POINTS];
+};
 
 __device__ double3& operator +=(double3 &lhs, double3 rhs)
 {
@@ -71,11 +82,12 @@ __device__ double3& operator <<(double3 &lhs, double rhs)
 
 __global__ void interp_4_phase_seg_1_kernel(double3 *temp, double3* e_f,
 				      int totalPatches, int plPCurr, int plTCurr, 
-			 	      int plPNext, int plTNext, int *extraPoints, 
-				      int extraPointsLen, int zeroIndex, double *CC)
+			 	      int plPNext, int plTNext, ExtraPointsData extraPoints, 
+				      int extraPointsLen, int zeroIndex, CCData CC)
 {
     int i((blockIdx.x * blockDim.x) + threadIdx.x);
 
+    int absoluteIndex;
     int phiStride(totalPatches);
     int thetaStride(totalPatches * plPCurr); 
 	
@@ -85,45 +97,84 @@ __global__ void interp_4_phase_seg_1_kernel(double3 *temp, double3* e_f,
 
     double3 inputField[MAX_EXTRA_POINTS];
     double3 outputField;
-
-    // TBD: accommodate for non-zero lower-bounds as well:
-    if( thetaIndex > plTCurr ) {
+       
+     // TBD: accommodate for non-zero lower-bounds as well:
+    if( thetaIndex >= (plTCurr - 1) ) {
+        //printf("!!!!!!!!!!!!!!!!!!!!! OUT: theta = %d !!!!!!!!!!!!!!!!!!!!!!\n", thetaIndex);
+	return;
+    }
+    ++thetaIndex;
+    
+    if( phiIndex >= plPCurr ) {
+        //printf("!!!!!!!!!!!!!!!!!!!!! OUT: phi = %d !!!!!!!!!!!!!!!!!!!!!!\n", phiIndex);
         return;
     }
 
-    if( phiIndex > plPCurr ) {
-        return;
-    }
-
+    //printf("(%7d, %7d, %7d), %d, %d, %d, %d\n", patchIndex, phiIndex, thetaIndex, extraPointsLen, zeroIndex, plPCurr, plTCurr);
     // read what you'll need:
-    for(int extraIndex = 0; extraIndex <= extraPointsLen; extraIndex++) {
-    	inputField[extraIndex] = temp[((thetaIndex + extraPoints[extraIndex]) * thetaStride) + (phiIndex * phiStride) + patchIndex];
+    for(int extraIndex = 0; extraIndex < extraPointsLen; extraIndex++) {
+     	inputField[extraIndex] = temp[((thetaIndex + extraPoints.at[extraIndex]) * thetaStride) + (phiIndex * phiStride) + patchIndex];
+    	
+	if((i % 10000) == 0) {
+	    //printf("thread %d: point %d index = %d, CC = %f\n", i, extraIndex, extraPoints.at[extraIndex], inputField[extraIndex].x);
+	    //printf("thread %d: inputField[%d] = temp[%d][%d][%d] (%f)....(%f)\n", i, extraIndex, thetaIndex + extraPoints.at[extraIndex], 
+	    //       phiIndex, patchIndex, inputField[extraIndex].x, CC.at[extraIndex]);
+    	}
     }
-    int P1 = -extraPoints[0];
+    
+    int P1 = -extraPoints.at[0];
     // in (-1) based indexation, Odd phy indices covered here are: -1,1,3,...,((PLp(L)- 1) * 2) - 1 
     // => in zero based indexation, the above translates to: 0,2,4,...,((PLp(L) - 1) * 2)
-    int outputPhiIndex = ((phiIndex /*- P1*/) * 2) /*- 1*/;
+    int outputPhiIndex = ((phiIndex /**/- P1) * 2) /*- 1*/;
     int outputPhiStride = phiStride;
-    int outputThetaStride = (plPNext);
+    int outputThetaStride = (plPNext) * outputPhiStride;
     // in (1) based indexation, Odd theta indices covered here are: 1,3,5,...,((PLt(L)- 2) * 2) - 1 
     // => in zero based indexation, the above translates to: 0,2,4,...,((PLp(L) - 2) * 2) - 2
     int outputThetaIndex = ((thetaIndex - P1) * 2) /*- 1*/;
-
-    ////////////////// calculate and write odd-theta output field:
-    e_f[(outputThetaIndex * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex] = inputField[zeroIndex];
     
+    if( outputPhiIndex < 0 ) {
+    	return;
+    }
+    if( outputPhiIndex >= ((plPCurr * 2) - 5) ) {
+    	return;
+    }
+    ////////////////// calculate and write odd-theta output field:
+    absoluteIndex = (outputThetaIndex * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex;
+    e_f[absoluteIndex] = inputField[zeroIndex];
+    
+    if(i < 4) {
+    	printf("tempr(%d, %d, %d) = %f, %f, %f\n", patchIndex, phiIndex, thetaIndex, inputField[zeroIndex].x, inputField[zeroIndex].y, inputField[zeroIndex].z);
+    	printf("e_f(%d, %d, %d ---> %d) = %f, %f, %f\n", patchIndex, outputPhiIndex, outputThetaIndex, absoluteIndex, e_f[absoluteIndex].x, e_f[absoluteIndex].y, e_f[absoluteIndex].z);
+    }
+  
+
+    if(/*(i % 10000) ==*/ 0) {
+    	printf("thread %d: inputField[%d] = temp[%d][%d][%d] (%f)....(%f)\n(%7d, %7d, %7d) e_f[%d] = %f (%d)\n",
+               i, zeroIndex, thetaIndex + extraPoints.at[zeroIndex],
+               phiIndex, patchIndex, inputField[zeroIndex].x, CC.at[zeroIndex],  
+	       patchIndex, outputPhiIndex, outputThetaIndex, absoluteIndex, inputField[zeroIndex].x, zeroIndex);
+    }
+	
     // point at even-theta output field point: 
     ++outputThetaIndex;
     // initialize:
     outputField << 0.0;
     // calculate output field point:
     for(int extraIndex = 0; extraIndex <= extraPointsLen; extraIndex++) {
-    	outputField += inputField[extraIndex] * CC[extraIndex];
+    	outputField += inputField[extraIndex] * CC.at[extraIndex];
     }
     // write it:
-    e_f[((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex] = outputField;
+    absoluteIndex = (outputThetaIndex * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex;
+    e_f[absoluteIndex] = outputField;
+    if(i < 4) {
+    	printf("tempr(%d, %d, %d) = %f, %f, %f\n", patchIndex, phiIndex, thetaIndex, inputField[zeroIndex].x, inputField[zeroIndex].y, inputField[zeroIndex].z);
+    	printf("e_f(%d, %d, %d ---> %d) = %f, %f, %f\n", patchIndex, outputPhiIndex, outputThetaIndex, absoluteIndex, e_f[absoluteIndex].x, e_f[absoluteIndex].y, e_f[absoluteIndex].z);
+    }
+  
 
     __syncthreads();
+
+    return;
     // here, all theta-odd_phi in output e_f[] have been written by all threads. time for theta-even_phi 
     // calculation, done from and to output e_f[]. bginning with first half of outpu-theta range:
     outputThetaIndex = thetaIndex;
@@ -133,12 +184,12 @@ __global__ void interp_4_phase_seg_1_kernel(double3 *temp, double3* e_f,
     // read what you'll need:
     for(int extraIndex = 0; extraIndex <= extraPointsLen; extraIndex++) {
     	inputField[extraIndex] = temp[(outputThetaIndex * outputThetaStride) + 
-	(((outputPhiIndex - 1) + (2 * extraPoints[extraIndex])) * outputPhiStride) + patchIndex];
+	(((outputPhiIndex - 1) + (2 * extraPoints.at[extraIndex])) * outputPhiStride) + patchIndex];
     }
     // initialize:
     outputField << 0.0;
     for(int extraIndex = 0; extraIndex <= extraPointsLen; extraIndex++) {
-    	outputField += inputField[extraIndex] * CC[extraIndex];
+    	outputField += inputField[extraIndex] * CC.at[extraIndex];
     }
     // write it:
     e_f[((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex] = outputField;
@@ -148,21 +199,19 @@ __global__ void interp_4_phase_seg_1_kernel(double3 *temp, double3* e_f,
     // outputPhiIndex remains the same. read what you'll need:
     for(int extraIndex = 0; extraIndex <= extraPointsLen; extraIndex++) {
     	inputField[extraIndex] = temp[(outputThetaIndex * outputThetaStride) + 
-	(((outputPhiIndex - 1) + (2 * extraPoints[extraIndex])) * outputPhiStride) + patchIndex];
+	(((outputPhiIndex - 1) + (2 * extraPoints.at[extraIndex])) * outputPhiStride) + patchIndex];
     }
     // initialize:
     outputField << 0.0;
     // calculate:
     for(int extraIndex = 0; extraIndex <= extraPointsLen; extraIndex++) {
-    	outputField += inputField[extraIndex] * CC[extraIndex];
+    	outputField += inputField[extraIndex] * CC.at[extraIndex];
     }
     // write it:
     e_f[((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex] = outputField;
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-
 
 
 template <class T>
@@ -273,6 +322,52 @@ void external_processing_imp(T *seq, int *n)
 }
 extern "C" 
 {
+
+void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, int *plpl, int *pltl, 
+                       int *plplm1, int *pltlm1, double *e_f_l, double *temp)
+{
+    int gridSizeBytes(3 * MAX_GRID_FLAT_LEN * sizeof(double));
+    double *d_temp(0);
+    double *d_e_f_l(0);
+ 
+    cudaMalloc(&d_temp, gridSizeBytes);
+    cudaMalloc(&d_e_f_l, gridSizeBytes);
+
+    cudaMemcpy(d_temp, temp, gridSizeBytes, cudaMemcpyHostToDevice); 
+    //cudaMemcpy(d_e_f_l, e_f_l, gridSizeBytes, cudaMemcpyHostToDevice);
+    
+    int patches(0), elements(0);
+    dim3 threadsPerBlock, blocksPerGrid;
+    ExtraPointsData extraPoints;
+    CCData CC;
+
+    for(int i = 0; i < 4; i++)
+    {
+	extraPoints.at[i] = i-1;
+        CC.at[i] = cc[i];
+    }
+
+    patches = (*ipe) - (*ipb) + 1;
+
+
+    elements = patches * (*plpl) * (*pltl);
+    
+    threadsPerBlock = 256;
+    blocksPerGrid = (elements + (threadsPerBlock.x - 1)) / threadsPerBlock.x;
+    
+    std::cout << "launching phase4 with " << patches << " patches, " << *plpl << " phi-indices, " << *pltl <<" theta indices" << std::endl <<
+	"total of " << elements << " elements in " << elements * 3 * sizeof(double) << " bytes" << std::endl << 
+	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
+    
+    interp_4_phase_seg_1_kernel<<<blocksPerGrid, threadsPerBlock>>> 
+    	((double3 *) d_temp, (double3 *) d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
+    
+    //cudaMemcpy(temp, d_temp, gridSizeBytes, cudaMemcpyDeviceToHost); 
+    cudaMemcpy(e_f_l, d_e_f_l, gridSizeBytes, cudaMemcpyDeviceToHost);
+
+    cudaFree(d_temp);
+    cudaFree(d_e_f_l);
+}
 
 void external_processing_i_(int *n, int **pn)
 {
