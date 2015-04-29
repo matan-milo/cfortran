@@ -111,8 +111,8 @@ real*8 :: tempi(3,ipbl:ipeL,plpl,pltl)
 
 !real*8   e_f_1r(3,plplm1,pltlm1,ipbl:ipel)
 !real*8   e_f_1i(3,plplm1,pltlm1,ipbl:ipel)
-real*8   e_f_1r(3,ipbl:ipel,plplm1,pltlm1)
-real*8   e_f_1i(3,ipbl:ipel,plplm1,pltlm1)
+real*8   e_f_1r(3,ipbl:ipel,(-1):plplm1,pltlm1)
+real*8   e_f_1i(3,ipbl:ipel,(-1):plplm1,pltlm1)
 real*8, dimension(3,(-P+1):PLp0+P,PLt0) :: E_Fr
 real*8, dimension(3,(-P+1):PLp0+P,PLt0) :: E_Fi
 real*8 tempr1(3,2000,2000)
@@ -177,7 +177,7 @@ integer :: mP
    34   continue       ! Theta - Column loop
 
             do i=1,PLtLm1                          ! pattern lengt
-           do  ii=1,PLpLm1                          ! pattern length
+           do  ii=-1,PLpLm1                          ! pattern length
               
               if((i.eq.1).and.(ii.eq.1).and.(ip.eq.1)) then
 		  print*, '<< tempr(', ip, ',', ii ,', ', i, ') = ', tempr1(:, ii, i)
@@ -203,8 +203,8 @@ integer ipbl,ipel,plpl,pltl,plplm1,pltlm1,plp0,plt0
 
 !real*8   e_f_1r(3,plplm1,pltlm1,ipbl:ipel)
 !real*8   e_f_1i(3,plplm1,pltlm1,ipbl:ipel)
-real*8   e_f_1r(3,ipbl:ipel,plplm1,pltlm1)
-real*8   e_f_1i(3,ipbl:ipel,plplm1,pltlm1)
+real*8   e_f_1r(3,ipbl:ipel,(-1):plplm1,pltlm1)
+real*8   e_f_1i(3,ipbl:ipel,(-1):plplm1,pltlm1)
 real*8   defaultVal
 
 	print*,'ipbL,ipeL =',ipbL,ipeL,PLtLm1,PLpLm1 
@@ -214,19 +214,23 @@ real*8   defaultVal
 	!write(33,*) E_F_1r(1,ii,i,ip),E_F_1i(1,ii,i,ip)
 	!write(33,*) E_F_1r(2,ii,i,ip),E_F_1i(2,ii,i,ip)
 	!write(33,*) E_F_1r(3,ii,i,ip),E_F_1i(3,ii,i,ip)
-       	defaultVal = 0.0
+       	i2 = 0
+	defaultVal = 0.0
 	do 2110 i=1,PLtLm1                          ! pattern lengt
-       	do  ii=1,PLpLm1                          ! pattern length
+       	do  ii=-1,PLpLm1                          ! pattern length
        	do ip=ipbL,ipeL                  ! for all L level patches (small patches)
-	if(mod(ii, 2).eq.1) then
+	!if(i2.lt.333333) then
+	!if(abs(mod(ii, 2)).eq.0) then
 	write(33,*) E_F_1r(1,ip,ii,i),E_F_1i(1,ip,ii,i)
 	write(33,*) E_F_1r(2,ip,ii,i),E_F_1i(2,ip,ii,i)
 	write(33,*) E_F_1r(3,ip,ii,i),E_F_1i(3,ip,ii,i)
-	else
-	write(33,*) defaultVal,defaultVal
-	write(33,*) defaultVal,defaultVal
-	write(33,*) defaultVal,defaultVal
-	endif
+	!else
+	!write(33,*) defaultVal,defaultVal
+	!write(33,*) defaultVal,defaultVal
+	!write(33,*) defaultVal,defaultVal
+	!endif
+	!endif
+	i2 = i2 + 1
         enddo
         enddo
    2110   continue

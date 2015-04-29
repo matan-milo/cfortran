@@ -5,25 +5,6 @@
 #include <math.h>
 #include "/usr/local/cuda-6.5/targets/x86_64-linux/include/cuda_runtime_api.h"
 
-template<class  T>
-__global__ void vec_inc(T *vecIn, T *vecOut, int len)
-{
-    int i = (blockIdx.x * blockDim.x) + threadIdx.x;
-    if( i < len ) {
-        vecOut[i] = vecIn[i] + 1;
-	//printf("incrementing kernel: blockIdx = %d, threadIdx = %d, caculated element %d as %f (%f)\n", blockIdx.x, threadIdx.x, i, vecOut[i], vecIn[i]);
-    }
-}
-
-template<class T>
-__global__ void vec_sqr(T *vecIn, T *vecOut, int len)
-{
-    int i = (blockIdx.x * blockDim.x) + threadIdx.x;
-    if( i < len ) {
-        vecOut[i] = vecIn[i] * vecIn[i];
-	//printf("squaring kernel: blockIdx = %d, threadIdx = %d, caculated element %d as %f (%f)\n", blockIdx.x, threadIdx.x, i, vecOut[i], vecIn[i]);
-    }
-}
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -125,27 +106,28 @@ __global__ void interp_4_phase_seg_1_kernel(double3 *temp, double3* e_f,
     int P1 = -extraPoints.at[0];
     // in (-1) based indexation, Odd phy indices covered here are: -1,1,3,...,((PLp(L)- 1) * 2) - 1 
     // => in zero based indexation, the above translates to: 0,2,4,...,((PLp(L) - 1) * 2)
-    int outputPhiIndex = ((phiIndex /**/- P1) * 2) /*- 1*/;
+    int outputPhiIndex = ((phiIndex + 1/**/- P1) * 2) /*- 1*/;
     int outputPhiStride = phiStride;
-    int outputThetaStride = (plPNext) * outputPhiStride;
+    int outputThetaStride = (plPNext + 2) * outputPhiStride;
     // in (1) based indexation, Odd theta indices covered here are: 1,3,5,...,((PLt(L)- 2) * 2) - 1 
     // => in zero based indexation, the above translates to: 0,2,4,...,((PLp(L) - 2) * 2) - 2
     int outputThetaIndex = ((thetaIndex - P1) * 2) /*- 1*/;
     
     if( outputPhiIndex < 0 ) {
-    	printf("bi = %d, ti = %d, i = %d, outputPhi = %d\n", blockIdx.x, threadIdx.x, i, outputPhiIndex);
+    	//printf("bi = %d, ti = %d, i = %d, outputPhi = %d\n", blockIdx.x, threadIdx.x, i, outputPhiIndex);
     	return;
     }
-    if( outputPhiIndex >= ((plPCurr * 2) - 5) ) {
-    	return;
+    if( outputPhiIndex >= ((plPCurr * 2) - 5 + 2) ) {
+    	//printf("---------------- suppressing output for phiIndex: %d, outPhiIndex:%d, thetaIndex: %d---------------\n", phiIndex, outputPhiIndex, thetaIndex);
+	return;
     }
     ////////////////// calculate and write odd-theta output field:
     absoluteIndex = (outputThetaIndex * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex;
     e_f[absoluteIndex] = inputField[zeroIndex];
     
     if(i < 4) {
-    	printf("tempr(%d, %d, %d) = %f, %f, %f\n", patchIndex, phiIndex, thetaIndex, inputField[zeroIndex].x, inputField[zeroIndex].y, inputField[zeroIndex].z);
-    	printf("e_f(%d, %d, %d ---> %d) = %f, %f, %f\n", patchIndex, outputPhiIndex, outputThetaIndex, absoluteIndex, e_f[absoluteIndex].x, e_f[absoluteIndex].y, e_f[absoluteIndex].z);
+    	//printf("tempr(%d, %d, %d) = %f, %f, %f\n", patchIndex, phiIndex, thetaIndex, inputField[zeroIndex].x, inputField[zeroIndex].y, inputField[zeroIndex].z);
+    	//printf("e_f(%d, %d, %d ---> %d) = %f, %f, %f\n", patchIndex, outputPhiIndex, outputThetaIndex, absoluteIndex, e_f[absoluteIndex].x, e_f[absoluteIndex].y, e_f[absoluteIndex].z);
     }
   
 
@@ -168,8 +150,8 @@ __global__ void interp_4_phase_seg_1_kernel(double3 *temp, double3* e_f,
     absoluteIndex = (outputThetaIndex * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex;
     e_f[absoluteIndex] = outputField;
     if(i < 4) {
-    	printf("tempr(%d, %d, %d) = %f, %f, %f\n", patchIndex, phiIndex, thetaIndex, inputField[zeroIndex].x, inputField[zeroIndex].y, inputField[zeroIndex].z);
-    	printf("e_f(%d, %d, %d ---> %d) = %f, %f, %f\n", patchIndex, outputPhiIndex, outputThetaIndex, absoluteIndex, e_f[absoluteIndex].x, e_f[absoluteIndex].y, e_f[absoluteIndex].z);
+    	//printf("tempr(%d, %d, %d) = %f, %f, %f\n", patchIndex, phiIndex, thetaIndex, inputField[zeroIndex].x, inputField[zeroIndex].y, inputField[zeroIndex].z);
+    	//printf("e_f(%d, %d, %d ---> %d) = %f, %f, %f\n", patchIndex, outputPhiIndex, outputThetaIndex, absoluteIndex, e_f[absoluteIndex].x, e_f[absoluteIndex].y, e_f[absoluteIndex].z);
     }
   
 
@@ -233,7 +215,7 @@ __global__ void interp_4_phase_seg_2_kernel(double3 *e_f_out, double3* e_f,
     int thetaStride(totalPatches * plPCurr); 
 	
     int patchIndex(i % totalPatches);
-    int phiIndex((i / phiStride));
+    int phiIndex((i / phiStride) % plPCurr);
     int thetaIndex(i / thetaStride);
 
     double3 inputField[MAX_EXTRA_POINTS];
@@ -254,19 +236,21 @@ __global__ void interp_4_phase_seg_2_kernel(double3 *e_f_out, double3* e_f,
     int P1 = -extraPoints.at[0];
     // in (-1) based indexation, Odd phy indices covered here are: -1,1,3,...,((PLp(L)- 1) * 2) - 1 
     // => in zero based indexation, the above translates to: 0,2,4,...,((PLp(L) - 1) * 2)
-    int outputPhiIndex = ((phiIndex /**/- P1) * 2) /*- 1*/;
+    int outputPhiIndex = ((phiIndex/**/- P1) * 2) /*- 1*/;
     int outputPhiStride = phiStride;
-    int outputThetaStride = (plPNext) * outputPhiStride;
+    int outputThetaStride = (plPNext + 2) * outputPhiStride;
     // in (1) based indexation, Odd theta indices covered here are: 1,3,5,...,((PLt(L)- 2) * 2) - 1 
     // => in zero based indexation, the above translates to: 0,2,4,...,((PLp(L) - 2) * 2) - 2
     int outputThetaIndex = ((thetaIndex - P1) * 2) /*- 1*/;
     
     if( outputPhiIndex < 0 ) {
-    	printf("bi = %d, ti = %d, i = %d, outputPhi = %d\n", blockIdx.x, threadIdx.x, i, outputPhiIndex);
+    	//printf("bi = %d, ti = %d, i = %d, outputPhi = %d\n", blockIdx.x, threadIdx.x, i, outputPhiIndex);
 	return;
     }
 
-    if( outputPhiIndex >= ((plPCurr * 2) - 5) ) {
+    outputPhiIndex += 3;
+
+    if( outputPhiIndex >= (((plPCurr * 2) - 5) + 2)) {
     	return;
     }
 
@@ -276,7 +260,7 @@ __global__ void interp_4_phase_seg_2_kernel(double3 *e_f_out, double3* e_f,
     // calculation, done from and to output e_f[]. bginning with first half of outpu-theta range:
     
     //outputThetaIndex = thetaIndex;
-    --outputThetaIndex;
+    //--outputThetaIndex;
     
     if( outputThetaIndex < 0 ) {
     	printf("bi = %d, ti = %d, i = %d, outputTheta = %d\n", blockIdx.x, threadIdx.x, i, outputThetaIndex);
@@ -289,23 +273,77 @@ __global__ void interp_4_phase_seg_2_kernel(double3 *e_f_out, double3* e_f,
     // => in zero based indexation, the above translates to: 1,3,5,...,(PLp(L) * 2) - 7
     
     //outputPhiIndex = phiIndex * 2 + 1;
-    ++outputPhiIndex;
+    ////++outputPhiIndex;
     
     // read what you'll need:
     for(int extraIndex = 0; extraIndex < extraPointsLen; extraIndex++) {
-    	inputField[extraIndex] = e_f[(outputThetaIndex * outputThetaStride) + 
-	(((outputPhiIndex - 1) + (2 * extraPoints.at[extraIndex])) * outputPhiStride) + patchIndex];
-    }
+    	int neighborPhiIndex = ((outputPhiIndex - 1) + (2 * extraPoints.at[extraIndex]));
+        neighborPhiIndex += (neighborPhiIndex / (plPNext + 2));
+        
 
+	absoluteIndex = (outputThetaIndex * outputThetaStride) +
+        (neighborPhiIndex * outputPhiStride) + patchIndex;
+	
+	inputField[extraIndex] = e_f[absoluteIndex];
+    	if(i < 1028) {
+    		//printf("e_f(%d, %d, %d ---> %d) = %f, %f, %f\n", patchIndex, outputPhiIndex, outputThetaIndex, absoluteIndex, 
+		//       e_f[absoluteIndex].x, e_f[absoluteIndex].y, e_f[absoluteIndex].z);
+    	}
+    }
     // initialize:
     outputField << 0.0;
     for(int extraIndex = 0; extraIndex < extraPointsLen; extraIndex++) {
     	outputField += inputField[extraIndex] * CC.at[extraIndex];
     }
     // write it:
-    //e_f_out[((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex] = outputField;
-    e_f_out[((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex] = 
-    e_f[((outputThetaIndex) * outputThetaStride) + ((outputPhiIndex - 1)* outputPhiStride) + patchIndex];
+    absoluteIndex = ((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex;
+    e_f_out[absoluteIndex] = outputField;
+    	if(i < 1028) {
+    	    //printf("e_f_out(%d, %d, %d ---> %d) = %f, %f, %f\n", patchIndex, outputPhiIndex, outputThetaIndex, absoluteIndex, 
+	    //	   e_f_out[absoluteIndex].x, e_f_out[absoluteIndex].y, e_f_out[absoluteIndex].z);
+    	}
+    //e_f_out[((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex] = 
+    //e_f[((outputThetaIndex) * outputThetaStride) + ((outputPhiIndex - 1)* outputPhiStride) + patchIndex];
+
+
+
+
+
+    outputThetaIndex++;
+    // read what you'll need:
+    for(int extraIndex = 0; extraIndex < extraPointsLen; extraIndex++) {
+    	absoluteIndex = (outputThetaIndex * outputThetaStride) +
+        (((outputPhiIndex - 1) + (2 * extraPoints.at[extraIndex])) * outputPhiStride) + patchIndex;
+	//if(i < 1028) printf("--------- absoluteIndex : %d", absoluteIndex);
+	inputField[extraIndex] = e_f[absoluteIndex];
+    	if(i < 1028) {
+    		//printf("e_f(%d, %d, %d ---> %d) = %f, %f, %f\n", patchIndex, outputPhiIndex, outputThetaIndex, absoluteIndex, 
+		//       e_f[absoluteIndex].x, e_f[absoluteIndex].y, e_f[absoluteIndex].z);
+    	}
+    }
+    // initialize:
+    outputField << 0.0;
+    for(int extraIndex = 0; extraIndex < extraPointsLen; extraIndex++) {
+    	outputField += inputField[extraIndex] * CC.at[extraIndex];
+    }
+    // write it:
+    absoluteIndex = ((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex;
+    e_f_out[absoluteIndex] = outputField;
+    	if(i < 1028) {
+    	    //printf("e_f_out(%d, %d, %d ---> %d) = %f, %f, %f\n", patchIndex, outputPhiIndex, outputThetaIndex, absoluteIndex, 
+	    //	   e_f_out[absoluteIndex].x, e_f_out[absoluteIndex].y, e_f_out[absoluteIndex].z);
+    	}
+    //e_f_out[((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex] = 
+    //e_f[((outputThetaIndex) * outputThetaStride) + ((outputPhiIndex - 1)* outputPhiStride) + patchIndex];
+
+
+
+
+
+
+
+
+    return;
 
     // now to the second half of output-theta range:
     outputThetaIndex = thetaIndex + plTCurr;
@@ -332,113 +370,6 @@ __global__ void interp_4_phase_seg_2_kernel(double3 *e_f_out, double3* e_f,
 }
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-
-template <class T>
-class VectorOps
-{
-public:
-    VectorOps() {};
-    VectorOps(int len)
-    {
-	setLength(len);
-    }
-    
-    void setLength(int len)
-    {
-	_len = len;
-        std::cout << std::dec << " VectorOps::setLength():: length set to: " << _len << std::endl;
-    }
-
-    VectorOps& operator <<(T *);
-    VectorOps& operator >>(T *);
-    void inc();
-    void sqr();
-
-protected:
-    int _len;
-    std::vector<T> _data;
-
-    T *_d_data;
-};
-
-template<class T>
-VectorOps<T>& VectorOps<T>::operator <<(T* input_seq)
-{
-    for(int i = 0; i < _len; i++) {
-    	_data.push_back(input_seq[i]);
-    }
-    
-    cudaMalloc(&_d_data, _len * sizeof(T));
-    cudaMemcpy(_d_data, input_seq, _len * sizeof(T), cudaMemcpyHostToDevice);
-
-    std::cout << " input sequnce received" << std::endl;
-
-    return *this;
-}
-
-template<class T>
-VectorOps<T>& VectorOps<T>::operator >>(T* output_seq)
-{
-    //for(int i = 0; i < _len; i++) {
-//	output_seq[i] = _data[i];
-    //}
-
-    cudaMemcpy(output_seq, _d_data,  _len * sizeof(T), cudaMemcpyDeviceToHost);
-    cudaFree(_d_data);
-    _d_data = 0;
-    std::cout << " output sequnce transmitted" << std::endl;
-
-    return *this;
-}
-
-template<class T>
-void VectorOps<T>::inc()
-{
-    //for(int i = 0; i < _len; i++) {
-	//_data[i]++;
-    //}
-    int blocks, threads;
-
-    threads = 64;
-    blocks = (_len + threads - 1) / threads;
-
-    std::cout << "calling kernel with blocks = " << blocks << " threads = " << threads << " input legth = " << _len << std::endl;
-    vec_inc<<<blocks, threads>>>(_d_data, _d_data, _len);
-    std::cout << " stored sequence incremented" << std::endl;
-}
-
-template<class T>
-void VectorOps<T>::sqr()
-{
-    //for(int i = 0; i < _len; i++) {
-	//_data[i] = pow(_data[i], 2);
-    //}
-    
-    int blocks, threads;
-
-    threads = 64;
-    blocks = (_len + threads - 1) / threads;
-
-    std::cout << "calling kernel with blocks = " << blocks << " threads = " << threads << " input legth = " << _len << std::endl;
-    
-    vec_sqr<<<blocks, threads>>>(_d_data, _d_data, _len);
-
-    std::cout << " stored sequence squared" << std::endl;
-}
-
-template<class T>
-void external_processing_imp(T *seq, int *n)
-{
-    std::cout << " library function received " << std::hex <<  
-	(long) seq << std::endl;
-
-    VectorOps<T> vo(*n);
-    
-    vo << seq;
-    vo.inc();
-    vo.sqr();
-    vo >> seq;
-}
 extern "C" 
 {
 
@@ -483,7 +414,7 @@ void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, in
     interp_4_phase_seg_1_kernel<<<blocksPerGrid, threadsPerBlock>>> 
     	((double3 *) d_temp, (double3 *) d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
     
-    /*
+    /**/
     cudaDeviceSynchronize();    
 
     std::cout << "launching phase4 seg2 with " << patches << " patches, " << *plpl << " phi-indices, " << *pltl <<" theta indices" << std::endl <<
@@ -491,8 +422,8 @@ void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, in
 	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
     
     interp_4_phase_seg_2_kernel<<<blocksPerGrid, threadsPerBlock>>> 
-    	((double3 *) d_e_f_l_out, (double3 *) d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
-    */
+    	((double3 *) d_e_f_l, (double3 *) d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
+    
     //cudaMemcpy(temp, d_temp, gridSizeBytes, cudaMemcpyDeviceToHost); 
     cudaMemcpy(e_f_l, d_e_f_l, gridSizeBytes, cudaMemcpyDeviceToHost);
 
@@ -500,16 +431,5 @@ void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, in
     cudaFree(d_e_f_l);
     cudaFree(d_e_f_l_out);
 }
-
-void external_processing_i_(int *n, int **pn)
-{
-    external_processing_imp(*pn, n);
-}
-
-void external_processing_f_(int *n, double **pf)
-{
-    external_processing_imp(*pf, n);
-}
-
 }
 
