@@ -81,26 +81,17 @@ __global__ void interp_4_phase_seg_1_kernel(double3 *temp, double3* e_f,
        
      // TBD: accommodate for non-zero lower-bounds as well:
     if( thetaIndex >= (plTCurr - 1) ) {
-        //printf("!!!!!!!!!!!!!!!!!!!!! OUT: theta = %d !!!!!!!!!!!!!!!!!!!!!!\n", thetaIndex);
 	return;
     }
     ++thetaIndex;
     
     if( phiIndex >= plPCurr ) {
-        //printf("!!!!!!!!!!!!!!!!!!!!! OUT: phi = %d !!!!!!!!!!!!!!!!!!!!!!\n", phiIndex);
         return;
     }
 
-    //printf("(%7d, %7d, %7d), %d, %d, %d, %d\n", patchIndex, phiIndex, thetaIndex, extraPointsLen, zeroIndex, plPCurr, plTCurr);
     // read what you'll need:
     for(int extraIndex = 0; extraIndex < extraPointsLen; extraIndex++) {
      	inputField[extraIndex] = temp[((thetaIndex + extraPoints.at[extraIndex]) * thetaStride) + (phiIndex * phiStride) + patchIndex];
-    	
-	if((i % 10000) == 0) {
-	    //printf("thread %d: point %d index = %d, CC = %f\n", i, extraIndex, extraPoints.at[extraIndex], inputField[extraIndex].x);
-	    //printf("thread %d: inputField[%d] = temp[%d][%d][%d] (%f)....(%f)\n", i, extraIndex, thetaIndex + extraPoints.at[extraIndex], 
-	    //       phiIndex, patchIndex, inputField[extraIndex].x, CC.at[extraIndex]);
-    	}
     }
     
     int P1 = -extraPoints.at[0];
@@ -108,36 +99,21 @@ __global__ void interp_4_phase_seg_1_kernel(double3 *temp, double3* e_f,
     // => in zero based indexation, the above translates to: 0,2,4,...,((PLp(L) - 1) * 2)
     int outputPhiIndex = ((phiIndex + 1/**/- P1) * 2) /*- 1*/;
     int outputPhiStride = phiStride;
-    int outputThetaStride = (plPNext + 2) * outputPhiStride;
+    int outputThetaStride = (plPNext + 4) * outputPhiStride;
     // in (1) based indexation, Odd theta indices covered here are: 1,3,5,...,((PLt(L)- 2) * 2) - 1 
     // => in zero based indexation, the above translates to: 0,2,4,...,((PLp(L) - 2) * 2) - 2
     int outputThetaIndex = ((thetaIndex - P1) * 2) /*- 1*/;
     
     if( outputPhiIndex < 0 ) {
-    	//printf("bi = %d, ti = %d, i = %d, outputPhi = %d\n", blockIdx.x, threadIdx.x, i, outputPhiIndex);
     	return;
     }
-    if( outputPhiIndex >= ((plPCurr * 2) - 5 + 2) ) {
-    	//printf("---------------- suppressing output for phiIndex: %d, outPhiIndex:%d, thetaIndex: %d---------------\n", phiIndex, outputPhiIndex, thetaIndex);
+    if( outputPhiIndex >= ((plPCurr * 2) - 5 + 4) ) {
 	return;
     }
     ////////////////// calculate and write odd-theta output field:
     absoluteIndex = (outputThetaIndex * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex;
     e_f[absoluteIndex] = inputField[zeroIndex];
     
-    if(i < 4) {
-    	//printf("tempr(%d, %d, %d) = %f, %f, %f\n", patchIndex, phiIndex, thetaIndex, inputField[zeroIndex].x, inputField[zeroIndex].y, inputField[zeroIndex].z);
-    	//printf("e_f(%d, %d, %d ---> %d) = %f, %f, %f\n", patchIndex, outputPhiIndex, outputThetaIndex, absoluteIndex, e_f[absoluteIndex].x, e_f[absoluteIndex].y, e_f[absoluteIndex].z);
-    }
-  
-
-    if(/*(i % 10000) ==*/ 0) {
-    	printf("thread %d: inputField[%d] = temp[%d][%d][%d] (%f)....(%f)\n(%7d, %7d, %7d) e_f[%d] = %f (%d)\n",
-               i, zeroIndex, thetaIndex + extraPoints.at[zeroIndex],
-               phiIndex, patchIndex, inputField[zeroIndex].x, CC.at[zeroIndex],  
-	       patchIndex, outputPhiIndex, outputThetaIndex, absoluteIndex, inputField[zeroIndex].x, zeroIndex);
-    }
-	
     // point at even-theta output field point: 
     ++outputThetaIndex;
     // initialize:
@@ -149,58 +125,6 @@ __global__ void interp_4_phase_seg_1_kernel(double3 *temp, double3* e_f,
     // write it:
     absoluteIndex = (outputThetaIndex * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex;
     e_f[absoluteIndex] = outputField;
-    if(i < 4) {
-    	//printf("tempr(%d, %d, %d) = %f, %f, %f\n", patchIndex, phiIndex, thetaIndex, inputField[zeroIndex].x, inputField[zeroIndex].y, inputField[zeroIndex].z);
-    	//printf("e_f(%d, %d, %d ---> %d) = %f, %f, %f\n", patchIndex, outputPhiIndex, outputThetaIndex, absoluteIndex, e_f[absoluteIndex].x, e_f[absoluteIndex].y, e_f[absoluteIndex].z);
-    }
-  
-
-    //__syncthreads();
-
-    return;
-    
-    // here, all theta-odd_phi in output e_f[] have been written by all threads. time for theta-even_phi 
-    // calculation, done from and to output e_f[]. bginning with first half of outpu-theta range:
-    
-    //outputThetaIndex = thetaIndex;
-    --outputThetaIndex = thetaIndex;
-        
-
-    // in (1) based indexation, even theta indices covered here are: 2,4,6,...,(PLt(L)* 2) - 6 
-    // => in zero based indexation, the above translates to: 1,3,5,...,(PLp(L) * 2) - 7
-    
-    //outputPhiIndex = phiIndex * 2 + 1;
-    ++outputPhiIndex;
-    
-    // read what you'll need:
-    for(int extraIndex = 0; extraIndex < extraPointsLen; extraIndex++) {
-    	inputField[extraIndex] = e_f[(outputThetaIndex * outputThetaStride) + 
-	(((outputPhiIndex - 1) + (2 * extraPoints.at[extraIndex])) * outputPhiStride) + patchIndex];
-    }
-    // initialize:
-    outputField << 0.0;
-    for(int extraIndex = 0; extraIndex < extraPointsLen; extraIndex++) {
-    	outputField += inputField[extraIndex] * CC.at[extraIndex];
-    }
-    // write it:
-    e_f[((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex] = outputField;
-    return;
-
-    // now to the second half of output-theta range:
-    outputThetaIndex = thetaIndex + plTCurr;
-    // outputPhiIndex remains the same. read what you'll need:
-    for(int extraIndex = 0; extraIndex <= extraPointsLen; extraIndex++) {
-    	inputField[extraIndex] = temp[(outputThetaIndex * outputThetaStride) + 
-	(((outputPhiIndex - 1) + (2 * extraPoints.at[extraIndex])) * outputPhiStride) + patchIndex];
-    }
-    // initialize:
-    outputField << 0.0;
-    // calculate:
-    for(int extraIndex = 0; extraIndex <= extraPointsLen; extraIndex++) {
-    	outputField += inputField[extraIndex] * CC.at[extraIndex];
-    }
-    // write it:
-    e_f[((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex] = outputField;
 }
 
 __global__ void interp_4_phase_seg_2_kernel(double3 *e_f_out, double3* e_f,
@@ -223,13 +147,11 @@ __global__ void interp_4_phase_seg_2_kernel(double3 *e_f_out, double3* e_f,
        
     // TBD: accommodate for non-zero lower-bounds as well:
     if( thetaIndex >= (plTCurr - 1) ) {
-        //printf("!!!!!!!!!!!!!!!!!!!!! OUT: theta = %d !!!!!!!!!!!!!!!!!!!!!!\n", thetaIndex);
 	return;
     }
     ++thetaIndex;
     
     if( phiIndex >= plPCurr ) {
-        //printf("!!!!!!!!!!!!!!!!!!!!! OUT: phi = %d !!!!!!!!!!!!!!!!!!!!!!\n", phiIndex);
         return;
     }
 
@@ -238,13 +160,12 @@ __global__ void interp_4_phase_seg_2_kernel(double3 *e_f_out, double3* e_f,
     // => in zero based indexation, the above translates to: 0,2,4,...,((PLp(L) - 1) * 2)
     int outputPhiIndex = ((phiIndex/**/- P1) * 2) /*- 1*/;
     int outputPhiStride = phiStride;
-    int outputThetaStride = (plPNext + 2) * outputPhiStride;
+    int outputThetaStride = (plPNext + 4) * outputPhiStride;
     // in (1) based indexation, Odd theta indices covered here are: 1,3,5,...,((PLt(L)- 2) * 2) - 1 
     // => in zero based indexation, the above translates to: 0,2,4,...,((PLp(L) - 2) * 2) - 2
     int outputThetaIndex = ((thetaIndex - P1) * 2) /*- 1*/;
     
     if( outputPhiIndex < 0 ) {
-    	//printf("bi = %d, ti = %d, i = %d, outputPhi = %d\n", blockIdx.x, threadIdx.x, i, outputPhiIndex);
 	return;
     }
 
@@ -254,41 +175,25 @@ __global__ void interp_4_phase_seg_2_kernel(double3 *e_f_out, double3* e_f,
     	return;
     }
 
-    //return;
-    
-    // here, all theta-odd_phi in output e_f[] have been written by all threads. time for theta-even_phi 
-    // calculation, done from and to output e_f[]. bginning with first half of outpu-theta range:
-    
-    //outputThetaIndex = thetaIndex;
-    //--outputThetaIndex;
-    
     if( outputThetaIndex < 0 ) {
     	printf("bi = %d, ti = %d, i = %d, outputTheta = %d\n", blockIdx.x, threadIdx.x, i, outputThetaIndex);
  
 	return;
     }
         
-
     // in (1) based indexation, even theta indices covered here are: 2,4,6,...,(PLt(L)* 2) - 6 
     // => in zero based indexation, the above translates to: 1,3,5,...,(PLp(L) * 2) - 7
-    
-    //outputPhiIndex = phiIndex * 2 + 1;
-    ////++outputPhiIndex;
     
     // read what you'll need:
     for(int extraIndex = 0; extraIndex < extraPointsLen; extraIndex++) {
     	int neighborPhiIndex = ((outputPhiIndex - 1) + (2 * extraPoints.at[extraIndex]));
-        neighborPhiIndex += (neighborPhiIndex / (plPNext + 2));
+        neighborPhiIndex += (neighborPhiIndex / (plPNext + 4));
         
 
 	absoluteIndex = (outputThetaIndex * outputThetaStride) +
         (neighborPhiIndex * outputPhiStride) + patchIndex;
 	
 	inputField[extraIndex] = e_f[absoluteIndex];
-    	if(i < 1028) {
-    		//printf("e_f(%d, %d, %d ---> %d) = %f, %f, %f\n", patchIndex, outputPhiIndex, outputThetaIndex, absoluteIndex, 
-		//       e_f[absoluteIndex].x, e_f[absoluteIndex].y, e_f[absoluteIndex].z);
-    	}
     }
     // initialize:
     outputField << 0.0;
@@ -298,28 +203,13 @@ __global__ void interp_4_phase_seg_2_kernel(double3 *e_f_out, double3* e_f,
     // write it:
     absoluteIndex = ((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex;
     e_f_out[absoluteIndex] = outputField;
-    	if(i < 1028) {
-    	    //printf("e_f_out(%d, %d, %d ---> %d) = %f, %f, %f\n", patchIndex, outputPhiIndex, outputThetaIndex, absoluteIndex, 
-	    //	   e_f_out[absoluteIndex].x, e_f_out[absoluteIndex].y, e_f_out[absoluteIndex].z);
-    	}
-    //e_f_out[((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex] = 
-    //e_f[((outputThetaIndex) * outputThetaStride) + ((outputPhiIndex - 1)* outputPhiStride) + patchIndex];
-
-
-
-
 
     outputThetaIndex++;
     // read what you'll need:
     for(int extraIndex = 0; extraIndex < extraPointsLen; extraIndex++) {
     	absoluteIndex = (outputThetaIndex * outputThetaStride) +
         (((outputPhiIndex - 1) + (2 * extraPoints.at[extraIndex])) * outputPhiStride) + patchIndex;
-	//if(i < 1028) printf("--------- absoluteIndex : %d", absoluteIndex);
 	inputField[extraIndex] = e_f[absoluteIndex];
-    	if(i < 1028) {
-    		//printf("e_f(%d, %d, %d ---> %d) = %f, %f, %f\n", patchIndex, outputPhiIndex, outputThetaIndex, absoluteIndex, 
-		//       e_f[absoluteIndex].x, e_f[absoluteIndex].y, e_f[absoluteIndex].z);
-    	}
     }
     // initialize:
     outputField << 0.0;
@@ -329,44 +219,6 @@ __global__ void interp_4_phase_seg_2_kernel(double3 *e_f_out, double3* e_f,
     // write it:
     absoluteIndex = ((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex;
     e_f_out[absoluteIndex] = outputField;
-    	if(i < 1028) {
-    	    //printf("e_f_out(%d, %d, %d ---> %d) = %f, %f, %f\n", patchIndex, outputPhiIndex, outputThetaIndex, absoluteIndex, 
-	    //	   e_f_out[absoluteIndex].x, e_f_out[absoluteIndex].y, e_f_out[absoluteIndex].z);
-    	}
-    //e_f_out[((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex] = 
-    //e_f[((outputThetaIndex) * outputThetaStride) + ((outputPhiIndex - 1)* outputPhiStride) + patchIndex];
-
-
-
-
-
-
-
-
-    return;
-
-    // now to the second half of output-theta range:
-    outputThetaIndex = thetaIndex + plTCurr;
-    // outputPhiIndex remains the same. read what you'll need:
-    
-    //if( blockIdx.x == 0 ) {
-    //	printf("bi = %d, ti = %d, i = %d, outputPhi = %d\n", blockIdx.x, threadIdx.x, i, outputPhiIndex);
-    //}
-    return;
-    for(int extraIndex = 0; extraIndex <= extraPointsLen; extraIndex++) {
-    	inputField[extraIndex] = e_f[(outputThetaIndex * outputThetaStride) + 
-	(((outputPhiIndex - 1) + (2 * extraPoints.at[extraIndex])) * outputPhiStride) + patchIndex];
-    }
-    // initialize:
-    outputField << 0.0;
-    // calculate:
-    for(int extraIndex = 0; extraIndex <= extraPointsLen; extraIndex++) {
-    	outputField += inputField[extraIndex] * CC.at[extraIndex];
-    }
-    // write it:
-    //e_f_out[((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex] = outputField;
-    e_f_out[((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex] =
-    e_f[((outputThetaIndex) * outputThetaStride) + ((outputPhiIndex - 1) * outputPhiStride) + patchIndex];
 }
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
