@@ -21,6 +21,7 @@
 
 #define MAX_EXTRA_POINTS 5
 #define MAX_GRID_FLAT_LEN 20000000
+#define TILE_SIZE 16
 
 struct ExtraPointsData 
 {
@@ -176,8 +177,6 @@ __global__ void interp_4_phase_seg_2_kernel(double3 *e_f_out, double3* e_f,
     }
 
     if( outputThetaIndex < 0 ) {
-    	printf("bi = %d, ti = %d, i = %d, outputTheta = %d\n", blockIdx.x, threadIdx.x, i, outputThetaIndex);
- 
 	return;
     }
         
@@ -220,6 +219,34 @@ __global__ void interp_4_phase_seg_2_kernel(double3 *e_f_out, double3* e_f,
     absoluteIndex = ((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex;
     e_f_out[absoluteIndex] = outputField;
 }
+
+__global__ void interp_4_phase_seg_3_kernel(double3 *e_f_out, double3* e_f,
+				      int totalPatches, int plPCurr, int plTCurr)
+{
+    int patchIndex = (blockIdx.x * TILE_SIZE) + threadIdx.x; 
+
+    if( patchIndex >= totalPatches ) {
+	//return;
+    }
+
+    int flatPhiIndex = (blockIdx.y * TILE_SIZE) + threadIdx.y;
+    int phiIndex = flatPhiIndex % (plPCurr + 4);
+    int thetaIndex = flatPhiIndex / (plPCurr + 4);
+
+    __shared__ double3 efTile[TILE_SIZE][TILE_SIZE + 1];
+
+    int tileX = patchIndex % 16;
+    int tileY = flatPhiIndex % 16;
+
+    int srcThetaStride = (plPCurr + 4) * totalPatches;
+    int srcIndex = (thetaIndex * srcThetaStride) + (phiIndex * totalPatches) + patchIndex;
+    
+    efTile[tileY][tileX] = e_f[srcIndex];
+
+    __syncthreads();
+
+    e_f_out[srcIndex] = efTile[tileY][tileX];
+}
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 extern "C" 
@@ -259,7 +286,8 @@ void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, in
     threadsPerBlock = 256;
     blocksPerGrid = (elements + (threadsPerBlock.x - 1)) / threadsPerBlock.x;
     
-    std::cout << "launching phase4 seg1 with " << patches << " patches, " << *plpl << " phi-indices, " << *pltl <<" theta indices" << std::endl <<
+    std::cout << "launching phase4 seg1 with " << patches << " patches, " << *plpl << " phi-indices, " << 
+	*pltl <<" theta indices" << std::endl <<
 	"total of " << elements << " elements in " << elements * 3 * sizeof(double) << " bytes" << std::endl << 
 	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
     
@@ -269,15 +297,32 @@ void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, in
     /**/
     cudaDeviceSynchronize();    
 
-    std::cout << "launching phase4 seg2 with " << patches << " patches, " << *plpl << " phi-indices, " << *pltl <<" theta indices" << std::endl <<
+    std::cout << "launching phase4 seg2 with " << patches << " patches, " << *plpl << " phi-indices, " << 
+	*pltl <<" theta indices" << std::endl <<
 	"total of " << elements << " elements in " << elements * 3 * sizeof(double) << " bytes" << std::endl << 
 	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
     
     interp_4_phase_seg_2_kernel<<<blocksPerGrid, threadsPerBlock>>> 
     	((double3 *) d_e_f_l, (double3 *) d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
     
+    cudaDeviceSynchronize();    
+
+    elements = patches * (*plplm1 + 4) * (*pltlm1); // inc theta to accommodate for margins?
+    threadsPerBlock.x = TILE_SIZE;
+    threadsPerBlock.y = TILE_SIZE; 
+    blocksPerGrid.x = (patches + TILE_SIZE - 1) / TILE_SIZE;
+    blocksPerGrid.y = (((*plplm1 + 4) * (*pltlm1)) + TILE_SIZE - 1) / TILE_SIZE;
+
+    std::cout << "launching phase4 seg3 with " << patches << " patches, " << *plplm1 << " phi-indices, " << 
+	*pltlm1 <<" theta indices" << std::endl <<
+	"total of " << elements << " elements in " << elements * 3 * sizeof(double) << " bytes" << std::endl << 
+	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
+    
+    interp_4_phase_seg_3_kernel<<<blocksPerGrid, threadsPerBlock>>> 
+    	((double3 *) d_e_f_l_out, (double3 *) d_e_f_l, patches, *plplm1, *pltlm1);
+    
     //cudaMemcpy(temp, d_temp, gridSizeBytes, cudaMemcpyDeviceToHost); 
-    cudaMemcpy(e_f_l, d_e_f_l, gridSizeBytes, cudaMemcpyDeviceToHost);
+    cudaMemcpy(e_f_l, d_e_f_l_out, gridSizeBytes, cudaMemcpyDeviceToHost);
 
     cudaFree(d_temp);
     cudaFree(d_e_f_l);

@@ -61,14 +61,14 @@ integer isize
           ALLOCATE(e_f_1r(3,isize))
           ALLOCATE(e_f_1i(3,isize))
 
-      do L=NL,NL,1                        ! for all Levels
+      do L=NL - 4,NL - 4,1                        ! for all Levels
        PRINT *,'L=',L
         call iterative_1_phase(1, ipe(l) - ipb(l) + 1,plp(l),plt(l),tempr,tempi)
         call iterative_4_phase_host(p,p1,cc, 1, ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1r,tempr)
         call iterative_4_phase_host(p,p1,cc, 1, ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1i,tempi)
         !call iterative_4_phase(p,p1,cc,plp0,plt0,1,ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1r,e_f_1i,tempr,tempi)
 	enddo
-	l=NL
+	l=NL - 4
         call iterative_out(1,ipe(l) - ipb(l) + 1,plp(l - 1),plt(l - 1),e_f_1r,e_f_1i)
 
 	end
@@ -219,7 +219,7 @@ real*8   defaultVal
 	do 2110 i=1,PLtLm1                          ! pattern lengt
        	do  ii=-1,PLpLm1 + 2                        ! pattern length
        	do ip=ipbL,ipeL                  ! for all L level patches (small patches)
-	!if(i2.lt.333333) then
+	if(i2.lt.333333) then
 	!if(abs(mod(ii, 2)).eq.0) then
 	write(33,*) E_F_1r(1,ip,ii,i),E_F_1i(1,ip,ii,i)
 	write(33,*) E_F_1r(2,ip,ii,i),E_F_1i(2,ip,ii,i)
@@ -229,7 +229,7 @@ real*8   defaultVal
 	!write(33,*) defaultVal,defaultVal
 	!write(33,*) defaultVal,defaultVal
 	!endif
-	!endif
+	endif
 	i2 = i2 + 1
         enddo
         enddo
