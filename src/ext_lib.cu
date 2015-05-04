@@ -328,5 +328,84 @@ void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, in
     cudaFree(d_e_f_l);
     cudaFree(d_e_f_l_out);
 }
+
+// The actual real-time call that replaces the fortran iterative_4_phase() version. 
+// Atfer returning, d_e_f_l_out will contain data equivalent to the contents of E_f_1i/E_f_lr 
+// in the CPU version. Call once for real and once for imaginary.
+
+// Parameter list:
+// p - the P parameter from mod_data_interpol.f95
+// p1 - the P1 parameter from mod_data_interpol.f95
+// CC - the CC parameter from mod_interpol.f95 
+// ipb - patches first index, as in mod_config_patches.f95
+// ipe - patches last index, as in mod_config_patches.f95
+// plpl - current level phi indices count, as in mod_config_obs.f95
+// pltl - current level theta indices count , as in mod_config_obs.f95
+// plplm1 - next (i.e. L-1) level phi indices count, as in mod_config_obs.f95
+// pltlm1 - next (i.e. L-1) level theta indices count , as in mod_config_obs.f95
+// d_e_f_l_out: device memory containing results. must be pre-allocated to the same size as E_F_1r in driver.
+// d_e_f_l: device memory for intermediate results, must be pre-allocated to the same size as E_F_1r in driver.
+// d_temp: device memory containing input as in tempr/tempi argumets to interative_4_phase CPU version.
+
+void iterative_4_phase_host_rt_(int *p, int *p1, double *cc, int *ipb, int *ipe, int *plpl, int *pltl, 
+                       int *plplm1, int *pltlm1, double *d_e_f_l_out, double *d_e_f_l, double *d_temp)
+{
+    int patches(0), elements(0);
+    dim3 threadsPerBlock, blocksPerGrid;
+    ExtraPointsData extraPoints;
+    CCData CC;
+
+    for(int i = 0; i < 4; i++)
+    {
+	extraPoints.at[i] = i-1;
+        CC.at[i] = cc[i];
+    }
+
+    patches = (*ipe) - (*ipb) + 1;
+
+
+    elements = patches * (*plpl) * (*pltl);
+    
+    threadsPerBlock = 256;
+    blocksPerGrid = (elements + (threadsPerBlock.x - 1)) / threadsPerBlock.x;
+    
+    std::cout << "launching phase4 seg1 with " << patches << " patches, " << *plpl << " phi-indices, " << 
+	*pltl <<" theta indices" << std::endl <<
+	"total of " << elements << " elements in " << elements * 3 * sizeof(double) << " bytes" << std::endl << 
+	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
+    
+    interp_4_phase_seg_1_kernel<<<blocksPerGrid, threadsPerBlock>>> 
+    	((double3 *) d_temp, (double3 *) d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
+    
+    /**/
+    cudaDeviceSynchronize();    
+
+    std::cout << "launching phase4 seg2 with " << patches << " patches, " << *plpl << " phi-indices, " << 
+	*pltl <<" theta indices" << std::endl <<
+	"total of " << elements << " elements in " << elements * 3 * sizeof(double) << " bytes" << std::endl << 
+	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
+    
+    interp_4_phase_seg_2_kernel<<<blocksPerGrid, threadsPerBlock>>> 
+    	((double3 *) d_e_f_l, (double3 *) d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
+    
+    cudaDeviceSynchronize();    
+
+    elements = patches * (*plplm1 + 4) * (*pltlm1); // inc theta to accommodate for margins?
+    threadsPerBlock.x = TILE_SIZE;
+    threadsPerBlock.y = TILE_SIZE; 
+    blocksPerGrid.x = (patches + TILE_SIZE - 1) / TILE_SIZE;
+    blocksPerGrid.y = (((*plplm1 + 4) * (*pltlm1)) + TILE_SIZE - 1) / TILE_SIZE;
+
+    std::cout << "launching phase4 seg3 with " << patches << " patches, " << *plplm1 << " phi-indices, " << 
+	*pltlm1 <<" theta indices" << std::endl <<
+	"total of " << elements << " elements in " << elements * 3 * sizeof(double) << " bytes" << std::endl << 
+	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
+    
+    interp_4_phase_seg_3_kernel<<<blocksPerGrid, threadsPerBlock>>> 
+    	((double3 *) d_e_f_l_out, (double3 *) d_e_f_l, patches, *plplm1, *pltlm1);
+
+    cudaDeviceSynchronize();    
+}
+
 }
 
