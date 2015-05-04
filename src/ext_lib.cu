@@ -221,22 +221,31 @@ __global__ void interp_4_phase_seg_2_kernel(double3 *e_f_out, double3* e_f,
 }
 
 __global__ void interp_4_phase_seg_3_kernel(double3 *e_f_out, double3* e_f,
-				      int totalPatches, int plPCurr, int plTCurr)
+				      int totalPatches, int plPCurr, int plTCurr, int packFactor)
 {
-    int patchIndex = (blockIdx.x * TILE_SIZE) + threadIdx.x; 
+    int patchIndex = (blockIdx.x * TILE_SIZE) + threadIdx.x;
 
-    if( patchIndex >= totalPatches ) {
-	//return;
+    patchIndex %= totalPatches; 
+
+    if( blockIdx.y == 0 ) {
+    	//printf("---------------- Block 0 -----------------\n");
     }
 
-    int flatPhiIndex = (blockIdx.y * TILE_SIZE) + threadIdx.y;
+    //return;
+
+    //if( patchIndex >= totalPatches ) {
+    //	printf("OUT!!!!!!!! %d\n", patchIndex);
+	//return;
+    //}
+
+    int flatPhiIndex = (((blockIdx.y * TILE_SIZE) + threadIdx.y) * packFactor) + (threadIdx.x / totalPatches);
     int phiIndex = flatPhiIndex % (plPCurr + 4);
     int thetaIndex = flatPhiIndex / (plPCurr + 4);
 
     __shared__ double3 efTile[TILE_SIZE][TILE_SIZE + 1];
 
-    int tileX = patchIndex % 16;
-    int tileY = flatPhiIndex % 16;
+    int tileX = threadIdx.x;//patchIndex % 16;
+    int tileY = threadIdx.y;//flatPhiIndex % 16;
 
     int srcThetaStride = (plPCurr + 4) * totalPatches;
     int srcIndex = (thetaIndex * srcThetaStride) + (phiIndex * totalPatches) + patchIndex;
@@ -245,6 +254,9 @@ __global__ void interp_4_phase_seg_3_kernel(double3 *e_f_out, double3* e_f,
 
     __syncthreads();
 
+    //if( srcIndex < 1024 ) {
+    //	printf("e_f_out[%d] = %f %f %f", srcIndex, efTile[tileY][tileX].x, efTile[tileY][tileX].y, efTile[tileY][tileX].z);
+    //}
     e_f_out[srcIndex] = efTile[tileY][tileX];
 }
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -308,18 +320,29 @@ void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, in
     cudaDeviceSynchronize();    
 
     elements = patches * (*plplm1 + 4) * (*pltlm1); // inc theta to accommodate for margins?
-    threadsPerBlock.x = TILE_SIZE;
+    
+    threadsPerBlock.x = TILE_SIZE;//4;
     threadsPerBlock.y = TILE_SIZE; 
     blocksPerGrid.x = (patches + TILE_SIZE - 1) / TILE_SIZE;
+    
     blocksPerGrid.y = (((*plplm1 + 4) * (*pltlm1)) + TILE_SIZE - 1) / TILE_SIZE;
+
+    int totalThreads = blocksPerGrid.y * blocksPerGrid.x;// * threadsPerBlock.x * threadsPerBlock.y;
+    int packFactor = max(TILE_SIZE / patches, 1);
+    
+    blocksPerGrid.y = (blocksPerGrid.y + packFactor - 1) / packFactor;
 
     std::cout << "launching phase4 seg3 with " << patches << " patches, " << *plplm1 << " phi-indices, " << 
 	*pltlm1 <<" theta indices" << std::endl <<
 	"total of " << elements << " elements in " << elements * 3 * sizeof(double) << " bytes" << std::endl << 
-	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
+	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl << 
+	"total threads: " << totalThreads << " packFactor: " << packFactor << std::endl;
     
     interp_4_phase_seg_3_kernel<<<blocksPerGrid, threadsPerBlock>>> 
-    	((double3 *) d_e_f_l_out, (double3 *) d_e_f_l, patches, *plplm1, *pltlm1);
+    	((double3 *) d_e_f_l_out, (double3 *) d_e_f_l, patches, *plplm1, *pltlm1, packFactor);
+
+    printf("kernel launch returned %s\n", cudaGetErrorString(cudaGetLastError()));
+    cudaDeviceSynchronize();
     
     //cudaMemcpy(temp, d_temp, gridSizeBytes, cudaMemcpyDeviceToHost); 
     cudaMemcpy(e_f_l, d_e_f_l_out, gridSizeBytes, cudaMemcpyDeviceToHost);
@@ -390,11 +413,13 @@ void iterative_4_phase_host_rt_(int *p, int *p1, double *cc, int *ipb, int *ipe,
     
     cudaDeviceSynchronize();    
 
+    int packFactor = max(TILE_SIZE / patches, 1);
     elements = patches * (*plplm1 + 4) * (*pltlm1); // inc theta to accommodate for margins?
     threadsPerBlock.x = TILE_SIZE;
     threadsPerBlock.y = TILE_SIZE; 
     blocksPerGrid.x = (patches + TILE_SIZE - 1) / TILE_SIZE;
     blocksPerGrid.y = (((*plplm1 + 4) * (*pltlm1)) + TILE_SIZE - 1) / TILE_SIZE;
+    blocksPerGrid.y = (blocksPerGrid.y + packFactor - 1) / packFactor;
 
     std::cout << "launching phase4 seg3 with " << patches << " patches, " << *plplm1 << " phi-indices, " << 
 	*pltlm1 <<" theta indices" << std::endl <<
@@ -402,7 +427,7 @@ void iterative_4_phase_host_rt_(int *p, int *p1, double *cc, int *ipb, int *ipe,
 	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
     
     interp_4_phase_seg_3_kernel<<<blocksPerGrid, threadsPerBlock>>> 
-    	((double3 *) d_e_f_l_out, (double3 *) d_e_f_l, patches, *plplm1, *pltlm1);
+    	((double3 *) d_e_f_l_out, (double3 *) d_e_f_l, patches, *plplm1, *pltlm1, packFactor);
 
     cudaDeviceSynchronize();    
 }
