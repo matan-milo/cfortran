@@ -227,17 +227,6 @@ __global__ void interp_4_phase_seg_3_kernel(double3 *e_f_out, double3* e_f,
 
     patchIndex %= totalPatches; 
 
-    if( blockIdx.y == 0 ) {
-    	//printf("---------------- Block 0 -----------------\n");
-    }
-
-    //return;
-
-    //if( patchIndex >= totalPatches ) {
-    //	printf("OUT!!!!!!!! %d\n", patchIndex);
-	//return;
-    //}
-
     int flatPhiIndex = (((blockIdx.y * TILE_SIZE) + threadIdx.y) * packFactor) + (threadIdx.x / totalPatches);
     int phiIndex = flatPhiIndex % (plPCurr/* + 4*/);
     int thetaIndex = flatPhiIndex / (plPCurr/* + 4*/);
@@ -254,9 +243,21 @@ __global__ void interp_4_phase_seg_3_kernel(double3 *e_f_out, double3* e_f,
 
     __syncthreads();
 
-    //if( srcIndex < 1024 ) {
-    //	printf("e_f_out[%d] = %f %f %f", srcIndex, efTile[tileY][tileX].x, efTile[tileY][tileX].y, efTile[tileY][tileX].z);
-    //}
+    // identity transform, as a sanity check to the operations done so far in this kernel,
+    // to be replaced with actual transpose. for the latter, we will have:
+
+    // firstPatch = ((BlockIdx.x * TILE_SIZE) * packFactor)
+    // firstFlatPhi = ((BlockIdx.y * TILE_SIZE) * packFactor)
+    // patchStride = plPCurr * plTCurr
+    // outPatchIdx = (firstPatch +) threadIdx.y / packFactor // if (packFactor > 1), then we will have TILE_SIZE*packFactor threads per patch.
+    // outFlatPhiIdx = (firstFlatPhi +) threadIdx.x + (TILE_SIZE / totalPatches) * (threadIdx.y % packFactor) // for same reason as above.
+
+    // and so, dstIndex = (outPatchIdx * patchStride) + outflatPhiIdx
+
+    // now the corresponding indices into efTile are calculated:
+    // inTileX = outPatchIdx + ((TILE_SIZE / totalPatches) * ((outFlatPhi % totalPatches) * totalPatches)
+    // inTileY = (outFlatPhi / packFactor)
+
     int dstThetaStride = (plPCurr) * totalPatches;
     int dstIndex = (thetaIndex * dstThetaStride) + ((phiIndex) * totalPatches) + patchIndex;
     e_f_out[dstIndex] = efTile[tileY][tileX];

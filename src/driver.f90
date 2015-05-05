@@ -64,9 +64,9 @@ integer isize
       do L=NL - 4,NL - 4,1                        ! for all Levels
        PRINT *,'L=',L
         call iterative_1_phase(1, ipe(l) - ipb(l) + 1,plp(l),plt(l),tempr,tempi)
-        call iterative_4_phase_host(p,p1,cc, 1, ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1r,tempr)
-        call iterative_4_phase_host(p,p1,cc, 1, ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1i,tempi)
-        !call iterative_4_phase(p,p1,cc,plp0,plt0,1,ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1r,e_f_1i,tempr,tempi)
+        !call iterative_4_phase_host(p,p1,cc, 1, ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1r,tempr)
+        !call iterative_4_phase_host(p,p1,cc, 1, ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1i,tempi)
+        call iterative_4_phase(p,p1,cc,plp0,plt0,1,ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1r,e_f_1i,tempr,tempi)
 	enddo
 	l=NL - 4
         call iterative_out(1,ipe(l) - ipb(l) + 1,plp(l - 1),plt(l - 1),e_f_1r,e_f_1i)
