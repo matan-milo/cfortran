@@ -239,8 +239,8 @@ __global__ void interp_4_phase_seg_3_kernel(double3 *e_f_out, double3* e_f,
     //}
 
     int flatPhiIndex = (((blockIdx.y * TILE_SIZE) + threadIdx.y) * packFactor) + (threadIdx.x / totalPatches);
-    int phiIndex = flatPhiIndex % (plPCurr + 4);
-    int thetaIndex = flatPhiIndex / (plPCurr + 4);
+    int phiIndex = flatPhiIndex % (plPCurr/* + 4*/);
+    int thetaIndex = flatPhiIndex / (plPCurr/* + 4*/);
 
     __shared__ double3 efTile[TILE_SIZE][TILE_SIZE + 1];
 
@@ -248,7 +248,7 @@ __global__ void interp_4_phase_seg_3_kernel(double3 *e_f_out, double3* e_f,
     int tileY = threadIdx.y;//flatPhiIndex % 16;
 
     int srcThetaStride = (plPCurr + 4) * totalPatches;
-    int srcIndex = (thetaIndex * srcThetaStride) + (phiIndex * totalPatches) + patchIndex;
+    int srcIndex = (thetaIndex * srcThetaStride) + ((phiIndex + 2) * totalPatches) + patchIndex;
     
     efTile[tileY][tileX] = e_f[srcIndex];
 
@@ -257,9 +257,16 @@ __global__ void interp_4_phase_seg_3_kernel(double3 *e_f_out, double3* e_f,
     //if( srcIndex < 1024 ) {
     //	printf("e_f_out[%d] = %f %f %f", srcIndex, efTile[tileY][tileX].x, efTile[tileY][tileX].y, efTile[tileY][tileX].z);
     //}
-    e_f_out[srcIndex] = efTile[tileY][tileX];
+    int dstThetaStride = (plPCurr) * totalPatches;
+    int dstIndex = (thetaIndex * dstThetaStride) + ((phiIndex) * totalPatches) + patchIndex;
+    e_f_out[dstIndex] = efTile[tileY][tileX];
 }
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+// TBD: 
+// 1. device error handling.
+// 2. ASSERT on log2 of patches.
+// 3. 
 
 extern "C" 
 {
@@ -325,7 +332,7 @@ void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, in
     threadsPerBlock.y = TILE_SIZE; 
     blocksPerGrid.x = (patches + TILE_SIZE - 1) / TILE_SIZE;
     
-    blocksPerGrid.y = (((*plplm1 + 4) * (*pltlm1)) + TILE_SIZE - 1) / TILE_SIZE;
+    blocksPerGrid.y = (((*plplm1/* + 4*/) * (*pltlm1)) + TILE_SIZE - 1) / TILE_SIZE;
 
     int totalThreads = blocksPerGrid.y * blocksPerGrid.x;// * threadsPerBlock.x * threadsPerBlock.y;
     int packFactor = max(TILE_SIZE / patches, 1);
