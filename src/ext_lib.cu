@@ -229,6 +229,7 @@ __global__ void interp_4_phase_seg_3_kernel(double3 *e_f_out, double3* e_f,
 
     int flatPhiIndex = (((blockIdx.y * TILE_SIZE) + threadIdx.y) * packFactor) + (threadIdx.x / totalPatches);
     int phiIndex = flatPhiIndex % (plPCurr/* + 4*/);
+    
     int thetaIndex = flatPhiIndex / (plPCurr/* + 4*/);
 
     __shared__ double3 efTile[TILE_SIZE][TILE_SIZE + 1];
@@ -244,8 +245,14 @@ __global__ void interp_4_phase_seg_3_kernel(double3 *e_f_out, double3* e_f,
     __syncthreads();
 
     // identity transform, as a sanity check to the operations done so far in this kernel,
-    // to be replaced with actual transpose. for the latter, we will have:
+    // to be replaced with actual transpose:
 
+    /*
+    int dstThetaStride = (plPCurr) * totalPatches;
+    int dstIndex = (thetaIndex * dstThetaStride) + ((phiIndex) * totalPatches) + patchIndex;
+    */
+
+    // for the actual transpose, we will have:
     // firstPatch = ((BlockIdx.x * TILE_SIZE) * packFactor)
     // firstFlatPhi = ((BlockIdx.y * TILE_SIZE) * packFactor)
     // patchStride = plPCurr * plTCurr
@@ -258,16 +265,33 @@ __global__ void interp_4_phase_seg_3_kernel(double3 *e_f_out, double3* e_f,
     // inTileX = outPatchIdx + ((TILE_SIZE / totalPatches) * ((outFlatPhi % totalPatches) * totalPatches)
     // inTileY = (outFlatPhi / packFactor)
 
-    int dstThetaStride = (plPCurr) * totalPatches;
-    int dstIndex = (thetaIndex * dstThetaStride) + ((phiIndex) * totalPatches) + patchIndex;
-    e_f_out[dstIndex] = efTile[tileY][tileX];
+    int firstPatch = (blockIdx.x * TILE_SIZE); // no need for packFactor here. if (totalPatches < tileSize) then there will be only 1 block in X
+    int firstFlatPhi = (blockIdx.y * TILE_SIZE) * packFactor;
+    int patchStride = plPCurr * plTCurr;
+    int outPatchIdx = threadIdx.y / packFactor;
+    int outFlatPhiIdx = threadIdx.x + ((TILE_SIZE) * (threadIdx.y % packFactor));
+    int dstIndex = ((firstPatch + outPatchIdx) * patchStride) + (firstFlatPhi + outFlatPhiIdx);
+    
+    if( (outFlatPhiIdx + firstFlatPhi) >= (plPCurr * plTCurr)) {
+    	return;
+    }
+
+    tileX = outPatchIdx + (TILE_SIZE / totalPatches / totalPatches) * ((outFlatPhiIdx % totalPatches) * totalPatches);
+    tileY = outFlatPhiIdx / packFactor;
+    
+    //if( (blockIdx.y == 0) && (threadIdx.x <= 11) && (threadIdx.y <= 1)) {
+    //	printf("(%d, %d)------------------------------\noutPatch: %d, outFlatPhi: %d, dstIndex: %d, tileX: %d, tileY: %d\n", 
+    //	       threadIdx.x, threadIdx.y, outPatchIdx, outFlatPhiIdx, dstIndex, tileX, tileY);
+    //}
+ 
+    e_f_out[dstIndex] = efTile[tileY][tileX]; 
 }
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 // TBD: 
 // 1. device error handling.
 // 2. ASSERT on log2 of patches.
-// 3. 
+// 3. account for ((totalPatches < TILE_SIZE) && (totalPatches != 4)), although not realistic. 
 
 extern "C" 
 {
