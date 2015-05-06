@@ -445,22 +445,29 @@ void iterative_4_phase_host_rt_(int *p, int *p1, double *cc, int *ipb, int *ipe,
     
     cudaDeviceSynchronize();    
 
-    int packFactor = max(TILE_SIZE / patches, 1);
     elements = patches * (*plplm1 + 4) * (*pltlm1); // inc theta to accommodate for margins?
+    
     threadsPerBlock.x = TILE_SIZE;
     threadsPerBlock.y = TILE_SIZE; 
     blocksPerGrid.x = (patches + TILE_SIZE - 1) / TILE_SIZE;
-    blocksPerGrid.y = (((*plplm1 + 4) * (*pltlm1)) + TILE_SIZE - 1) / TILE_SIZE;
+    
+    blocksPerGrid.y = (((*plplm1/* + 4*/) * (*pltlm1)) + TILE_SIZE - 1) / TILE_SIZE;
+    
+    int totalThreads = blocksPerGrid.y * blocksPerGrid.x;// * threadsPerBlock.x * threadsPerBlock.y;
+    int packFactor = max(TILE_SIZE / patches, 1);
+    
     blocksPerGrid.y = (blocksPerGrid.y + packFactor - 1) / packFactor;
 
     std::cout << "launching phase4 seg3 with " << patches << " patches, " << *plplm1 << " phi-indices, " << 
 	*pltlm1 <<" theta indices" << std::endl <<
 	"total of " << elements << " elements in " << elements * 3 * sizeof(double) << " bytes" << std::endl << 
-	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
-    
+	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl <<
+	"total threads: " << totalThreads << " packFactor: " << packFactor << std::endl;
+
     interp_4_phase_seg_3_kernel<<<blocksPerGrid, threadsPerBlock>>> 
     	((double3 *) d_e_f_l_out, (double3 *) d_e_f_l, patches, *plplm1, *pltlm1, packFactor);
 
+    printf("kernel launch returned %s\n", cudaGetErrorString(cudaGetLastError()));
     cudaDeviceSynchronize();    
 }
 
