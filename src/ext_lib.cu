@@ -3,6 +3,7 @@
 #include <iomanip>
 #include <vector>
 #include <math.h>
+#include <ctime>
 #include "/usr/local/cuda-6.5/targets/x86_64-linux/include/cuda_runtime_api.h"
 
 
@@ -300,16 +301,31 @@ void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, in
                        int *plplm1, int *pltlm1, double *e_f_l, double *temp)
 {
     int gridSizeBytes(3 * MAX_GRID_FLAT_LEN * sizeof(double));
+    int devRc;
     double *d_temp(0);
     double *d_e_f_l(0);
     double *d_e_f_l_out(0);
- 
+    double gpuTotalTime(0);
+    clock_t startClock, endClock;
+    clock_t globalStartClock, globalEndClock;
+
+    globalStartClock = clock();
+    startClock = clock();
+
     cudaMalloc(&d_temp, gridSizeBytes);
     cudaMalloc(&d_e_f_l, gridSizeBytes);
     cudaMalloc(&d_e_f_l_out, gridSizeBytes);
+    
+    endClock = clock();
+    double devAllocTime = double(endClock - startClock) / CLOCKS_PER_SEC;
+
+    startClock = clock();
 
     cudaMemcpy(d_temp, temp, gridSizeBytes, cudaMemcpyHostToDevice); 
     //cudaMemcpy(d_e_f_l, e_f_l, gridSizeBytes, cudaMemcpyHostToDevice);
+
+    endClock = clock();
+    double memAccessTime = double(endClock - startClock) / CLOCKS_PER_SEC;
     
     int patches(0), elements(0);
     dim3 threadsPerBlock, blocksPerGrid;
@@ -329,27 +345,46 @@ void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, in
     
     threadsPerBlock = 256;
     blocksPerGrid = (elements + (threadsPerBlock.x - 1)) / threadsPerBlock.x;
-    
+    /*
     std::cout << "launching phase4 seg1 with " << patches << " patches, " << *plpl << " phi-indices, " << 
 	*pltl <<" theta indices" << std::endl <<
 	"total of " << elements << " elements in " << elements * 3 * sizeof(double) << " bytes" << std::endl << 
 	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
-    
+    */
+    startClock = clock();
+
     interp_4_phase_seg_1_kernel<<<blocksPerGrid, threadsPerBlock>>> 
     	((double3 *) d_temp, (double3 *) d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
-    
+
+    devRc = cudaGetLastError();
+    if(devRc) {
+	printf("seg 1 kernel launch returned %s\n", cudaGetErrorString(cudaGetLastError()));
+    }
     /**/
     cudaDeviceSynchronize();    
 
+    endClock = clock();
+    gpuTotalTime += double(endClock - startClock) / CLOCKS_PER_SEC;
+    /*
     std::cout << "launching phase4 seg2 with " << patches << " patches, " << *plpl << " phi-indices, " << 
 	*pltl <<" theta indices" << std::endl <<
 	"total of " << elements << " elements in " << elements * 3 * sizeof(double) << " bytes" << std::endl << 
 	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
-    
+    */
+    startClock = clock();
+
     interp_4_phase_seg_2_kernel<<<blocksPerGrid, threadsPerBlock>>> 
     	((double3 *) d_e_f_l, (double3 *) d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
+
+    devRc = cudaGetLastError();
+    if(devRc) {
+	printf("kernel launch returned %s\n", cudaGetErrorString(cudaGetLastError()));
+    }
     
     cudaDeviceSynchronize();    
+
+    endClock = clock();
+    gpuTotalTime += double(endClock - startClock) / CLOCKS_PER_SEC;
 
     elements = patches * (*plplm1 + 4) * (*pltlm1); // inc theta to accommodate for margins?
     
@@ -359,29 +394,59 @@ void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, in
     
     blocksPerGrid.y = (((*plplm1/* + 4*/) * (*pltlm1)) + TILE_SIZE - 1) / TILE_SIZE;
 
-    int totalThreads = blocksPerGrid.y * blocksPerGrid.x;// * threadsPerBlock.x * threadsPerBlock.y;
+    //int totalThreads = blocksPerGrid.y * blocksPerGrid.x;// * threadsPerBlock.x * threadsPerBlock.y;
     int packFactor = max(TILE_SIZE / patches, 1);
     
     blocksPerGrid.y = (blocksPerGrid.y + packFactor - 1) / packFactor;
-
+    /*
     std::cout << "launching phase4 seg3 with " << patches << " patches, " << *plplm1 << " phi-indices, " << 
 	*pltlm1 <<" theta indices" << std::endl <<
 	"total of " << elements << " elements in " << elements * 3 * sizeof(double) << " bytes" << std::endl << 
 	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl << 
 	"total threads: " << totalThreads << " packFactor: " << packFactor << std::endl;
-    
+    */
+    startClock = clock();
+
     interp_4_phase_seg_3_kernel<<<blocksPerGrid, threadsPerBlock>>> 
     	((double3 *) d_e_f_l_out, (double3 *) d_e_f_l, patches, *plplm1, *pltlm1, packFactor);
 
-    printf("kernel launch returned %s\n", cudaGetErrorString(cudaGetLastError()));
+    devRc = cudaGetLastError();
+    if(devRc) {
+	printf("kernel launch returned %s\n", cudaGetErrorString(cudaGetLastError()));
+    }
+
     cudaDeviceSynchronize();
+
+    endClock = clock();
+    gpuTotalTime += double(endClock - startClock) / CLOCKS_PER_SEC;
     
     //cudaMemcpy(temp, d_temp, gridSizeBytes, cudaMemcpyDeviceToHost); 
+    startClock = clock();
+
     cudaMemcpy(e_f_l, d_e_f_l_out, gridSizeBytes, cudaMemcpyDeviceToHost);
+
+    endClock = clock();
+    memAccessTime += double(endClock - startClock) / CLOCKS_PER_SEC;
+    
+    startClock = clock();
 
     cudaFree(d_temp);
     cudaFree(d_e_f_l);
     cudaFree(d_e_f_l_out);
+
+    endClock = clock();
+
+    devAllocTime += double(endClock - startClock) / CLOCKS_PER_SEC;
+
+    printf("-------- timing statistics: --------\n");
+    printf("device allocation total: %f\n", devAllocTime);
+    printf("host-device memory access total: %f\n", memAccessTime);
+    printf("kernerl launch + gpu processing total: %f\n", gpuTotalTime);
+
+    globalEndClock = clock();
+    double globalTotalTime = double(globalEndClock - globalStartClock) / CLOCKS_PER_SEC;
+    printf("global processing total: %f\n", globalTotalTime);
+    printf("------------------------------------\n");
 }
 
 // The actual real-time call that replaces the fortran iterative_4_phase() version. 
