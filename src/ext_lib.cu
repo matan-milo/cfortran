@@ -298,7 +298,7 @@ extern "C"
 {
 
 void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, int *plpl, int *pltl, 
-                       int *plplm1, int *pltlm1, double *e_f_l, double *temp)
+                       int *plplm1, int *pltlm1, double *e_f_l, double *temp, int *tile_size, int *threads_factor)
 {
     int gridSizeBytes(3 * MAX_GRID_FLAT_LEN * sizeof(double));
     int devRc;
@@ -342,8 +342,19 @@ void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, in
 
 
     elements = patches * (*plpl) * (*pltl);
-    
-    threadsPerBlock = 256;
+
+    if( (*threads_factor < 2) || (*threads_factor > 16) ) {
+        std::cout << "ilegal value of threads_factor. abort!" << std::endl;
+        return;
+    }
+
+    if( (*tile_size != 8) && (*tile_size != 16) ) {
+        std::cout << "ilegal value of tile_size. abort!" << std::endl;
+        return;
+    }
+
+    threadsPerBlock = *threads_factor * 32;
+
     blocksPerGrid = (elements + (threadsPerBlock.x - 1)) / threadsPerBlock.x;
     /*
     std::cout << "launching phase4 seg1 with " << patches << " patches, " << *plpl << " phi-indices, " << 
@@ -468,7 +479,7 @@ void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, in
 // d_temp: device memory containing input as in tempr/tempi argumets to interative_4_phase CPU version.
 
 void iterative_4_phase_host_rt_(int *p, int *p1, double *cc, int *ipb, int *ipe, int *plpl, int *pltl, 
-                       int *plplm1, int *pltlm1, double *d_e_f_l_out, double *d_e_f_l, double *d_temp)
+                       int *plplm1, int *pltlm1, double *d_e_f_l_out, double *d_e_f_l, double *d_temp, int *tile_size, int *threads_factor)
 {
     int patches(0), elements(0);
     dim3 threadsPerBlock, blocksPerGrid;
@@ -485,8 +496,31 @@ void iterative_4_phase_host_rt_(int *p, int *p1, double *cc, int *ipb, int *ipe,
 
 
     elements = patches * (*plpl) * (*pltl);
-    
-    threadsPerBlock = 256;
+
+
+    for(int i = 0; i < 4; i++)
+    {
+        extraPoints.at[i] = i-1;
+        CC.at[i] = cc[i];
+    }
+
+    patches = (*ipe) - (*ipb) + 1;
+
+
+    elements = patches * (*plpl) * (*pltl);
+
+    if( (*threads_factor < 2) || (*threads_factor > 16) ) {
+        std::cout << "ilegal value of threads_factor. abort!" << std::endl;
+        return;
+    }
+
+    if( (*tile_size != 8) && (*tile_size != 16) ) {
+        std::cout << "ilegal value of tile_size. abort!" << std::endl;
+        return;
+    }
+
+    threadsPerBlock = *threads_factor * 32;
+
     blocksPerGrid = (elements + (threadsPerBlock.x - 1)) / threadsPerBlock.x;
     
     std::cout << "launching phase4 seg1 with " << patches << " patches, " << *plpl << " phi-indices, " << 

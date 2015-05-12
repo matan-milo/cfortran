@@ -69,10 +69,10 @@ real :: tStart, tEnd
         
         call CPU_TIME(tStart)
         
-	!call iterative_4_phase_host(p,p1,cc, 1, ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1r,tempr)
-        !call iterative_4_phase_host(p,p1,cc, 1, ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1i,tempi)
+	call iterative_4_phase_host(p,p1,cc, 1, ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1r,tempr, 16, 3)
+        call iterative_4_phase_host(p,p1,cc, 1, ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1i,tempi, 16, 3)
 
-        call iterative_4_phase(p,p1,cc,plp0,plt0,ipb(l),ipe(l),plp(l),plt(l),plp(l-1),plt(l-1),e_f_1r,e_f_1i,tempr,tempi)
+        !call iterative_4_phase(p,p1,cc,plp0,plt0,ipb(l),ipe(l),plp(l),plt(l),plp(l-1),plt(l-1),e_f_1r,e_f_1i,tempr,tempi)
 	call CPU_TIME(tEnd)
 	print*, "interpolation total elapsed time: ", tEnd - tStart
 	enddo
