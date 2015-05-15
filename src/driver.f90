@@ -63,7 +63,7 @@ real :: tStart, tEnd
           ALLOCATE(e_f_1r(3,isize))
           ALLOCATE(e_f_1i(3,isize))
 
-      do L=NL - 0,NL - 0,(1)                        ! for all Levels
+      do L=NL - 4,NL - 4,(1)                        ! for all Levels
        PRINT *,'L=',L
 	call iterative_1_phase(1, ipe(l)- ipb(l) + 1,plp(l),plt(l),tempr,tempi)
         
@@ -76,7 +76,7 @@ real :: tStart, tEnd
 	call CPU_TIME(tEnd)
 	print*, "interpolation total elapsed time: ", tEnd - tStart
 	enddo
-	l=NL
+	l=NL - 4
         call iterative_out(ipb(l),ipe(l),plp(l-1),plt(l-1),e_f_1r,e_f_1i)
 
 	end

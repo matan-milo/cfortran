@@ -277,7 +277,7 @@ __global__ void interp_4_phase_seg_3_kernel(double3 *e_f_out, double3* e_f,
     	return;
     }
 
-    tileX = outPatchIdx + (TILE_SIZE / totalPatches / totalPatches) * ((outFlatPhiIdx % totalPatches) * totalPatches);
+    tileX = outPatchIdx + ((TILE_SIZE / totalPatches) / packFactor) * ((outFlatPhiIdx % totalPatches) * totalPatches);
     tileY = outFlatPhiIdx / packFactor;
     
     //if( (blockIdx.y == 0) && (threadIdx.x <= 11) && (threadIdx.y <= 1)) {
