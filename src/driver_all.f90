@@ -1,14 +1,18 @@
 IMPLICIT NONE
 integer :: ip,ii,i,L,nl
+real*8 scale_f
+character*20 file_stat
 
-	parameter (NL=5)
-	integer plp(0:nl)
-	integer plt(0:nl)
-	integer ipb(0:nl)
-	integer ipe(0:nl)
+	!parameter (NL=5)
+	!integer plp(0:nl)
+	!integer plt(0:nl)
+	!integer ipb(0:nl)
+	!integer ipe(0:nl)
 	integer p,p1
 	parameter (p=2)
 	parameter (p1=1)
+integer, dimension(:), allocatable  :: plp,plt,ipb,ipe
+
 real*8, dimension(:,:), allocatable  :: e_f_1r,e_f_tempr
 real*8, dimension(:,:), allocatable  :: e_f_1i,e_f_tempi
 real*8,  dimension(:,:), allocatable  :: tempr,tempi
@@ -25,38 +29,54 @@ real :: tStart, tEnd
 	cc(-p+4)=-6.2500000000000000E-002
 
 
-	ipb(5)=342
-	ipe(5)=1365
-	plp(5)=45
-	plt(5)=51
+! using precalc table for the ipb,ipe,plp,plt,nl
+	open(1,file='configuration_table.txt')
+	read(1,*) scale_f
+	read(1,*) nl
+          ALLOCATE(ipb(0:nl))
+          ALLOCATE(ipe(0:nl))
+          ALLOCATE(plp(0:nl))
+          ALLOCATE(plt(0:nl))
+	do l=nl,0,-1
+	read(1,*) ipb(l)
+	read(1,*) ipe(l)
+	read(1,*) plp(l)
+	read(1,*) plt(l)
+	enddo
 
-	ipb(4)=86
-	ipe(4)=341
-	plp(4)=85
-	plt(4)=97
+	!ipb(5)=342
+	!ipe(5)=1365
+	!plp(5)=45
+	!plt(5)=51
 
-	ipb(3)=22
-	ipe(3)=85
-	plp(3)=165
-	plt(3)=189
+	!ipb(4)=86
+	!ipe(4)=341
+	!plp(4)=85
+	!plt(4)=97
 
-	ipb(2)=6
-	ipe(2)=21
-	plp(2)=325
-	plt(2)=373
+	!ipb(3)=22
+	!ipe(3)=85
+	!plp(3)=165
+	!plt(3)=189
 
-	ipb(1)=2
-	ipe(1)=5
-	plp(1)=645
-	plt(1)=741
+	!ipb(2)=6
+	!ipe(2)=21
+	!plp(2)=325
+	!plt(2)=373
 
-	ipb(0)=1
-	ipe(0)=1
-	plp(0)=1285
-	plt(0)=1477
+	!ipb(1)=2
+	!ipe(1)=5
+	!plp(1)=645
+	!plt(1)=741
+
+	!ipb(0)=1
+	!ipe(0)=1
+	!plp(0)=1285
+	!plt(0)=1477
+
 	plp0=plp(0)
 	plt0=plt(0)
-          isize=40000000/2
+          isize=80000000/2
 !CALL CPU_TIME(T0)
           ALLOCATE(tempr(3,isize))
           ALLOCATE(tempi(3,isize))
@@ -76,23 +96,33 @@ real :: tStart, tEnd
         PRINT *,'comparing level=',l
 
 	
-!$acc data create(tempr,tempi,e_f_1r,e_f_1i,e_f_tempr,e_f_tempi)
+! !$acc data create(tempr,tempi,e_f_1r,e_f_1i,e_f_tempr,e_f_tempi)
 	call iterative_1_phase(1, ipe(l)- ipb(l) + 1,plp(l),plt(l),tempr,tempi)
-!$acc update  device (tempr,tempi,e_f_1r,e_f_1i,e_f_tempr,e_f_tempi)
+! !$acc update  device (tempr,tempi,e_f_1r,e_f_1i,e_f_tempr,e_f_tempi)
         call CPU_TIME(tStart)
-!$acc host_data use_device(tempr,tempi,e_f_1r,e_f_1i,e_f_tempr,e_f_tempi)
-	call iterative_4_phase_host_rt(p,p1,cc, 1, ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1r,e_f_tempr,tempr)
-        call iterative_4_phase_host_rt(p,p1,cc, 1, ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1i,e_f_tempi,tempi)
+! !$acc host_data use_device(tempr,tempi,e_f_1r,e_f_1i,e_f_tempr,e_f_tempi)
+	call iterative_4_phase_host(p,p1,cc, 1, ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1r,tempr, 16, 8)
+        call iterative_4_phase_host(p,p1,cc, 1, ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1i,tempi, 16, 8)
 	call CPU_TIME(tEnd)
 	print*, "interpolation total elapsed time GPU: ", tEnd - tStart
-!$acc end host_data
-!$acc update self(e_f_1r,e_f_1i)
-!$acc end data
+	if(ilevel.lt.10) then
+	write(file_stat,765) ilevel
+765	format('times_level_0',i1,'.txt')
+	else
+	write(file_stat,766) ilevel
+766	format('times_level_',i2,'.txt')
+	endif
+	open(21,file=file_stat)
+	write(21,*) tEnd - tStart,"   interpolation total elapsed time GPU "
+! !$acc end host_data
+! !$acc update self(e_f_1r,e_f_1i)
+! !$acc end data
 
         call CPU_TIME(tStart)
         call iterative_4_phase(p,p1,cc,plp0,plt0,ipb(l),ipe(l),plp(l),plt(l),plp(l-1),plt(l-1),e_f_tempr,e_f_tempi,tempr,tempi)
 	call CPU_TIME(tEnd)
 	print*, "interpolation total elapsed time CPU: ", tEnd - tStart
+	write(21,*) tEnd - tStart,"   interpolation total elapsed time CPU "
 
         call iterative_comp(ipb(l),ipe(l),plp(l-1),plt(l-1),e_f_1r,e_f_tempr,e_f_1i,e_f_tempi)
 
@@ -138,8 +168,8 @@ real*8   e_f_1r(3,plplm1,pltlm1,ipbl:ipel)
 real*8   e_f_1i(3,plplm1,pltlm1,ipbl:ipel)
 real*8, dimension(3,(-P+1):PLp0+P,PLt0) :: E_Fr
 real*8, dimension(3,(-P+1):PLp0+P,PLt0) :: E_Fi
-real*8 tempr1(3,2000,2000)
-real*8 tempi1(3,2000,2000)
+!real*8 tempr1(3,2000,2000)
+!real*8 tempi1(3,2000,2000)
 integer :: mP
 	integer p,p1
 	real*8 cc(-p+1:p)
@@ -148,20 +178,22 @@ integer :: mP
         e_f_1i=0
 
        do 2110 ip=ipbL,ipeL                  ! for all L level patches (small patches)
-          do  ii=1,PLpL                      ! pattern length phi, coarse (L level)
-          do  i=1,PLtL                      ! pattern length phi, coarse (L level)
-          tempr1(:,ii,i)=tempr(:,ip,ii,i)
-          tempi1(:,ii,i)=tempi(:,ip,ii,i)
+          !do  ii=1,PLpL                      ! pattern length phi, coarse (L level)
+          !do  i=1,PLtL                      ! pattern length phi, coarse (L level)
+          !tempr1(:,ii,i)=tempr(:,ip,ii,i)
+          !tempi1(:,ii,i)=tempi(:,ip,ii,i)
         
-          enddo
-          enddo
+          !enddo
+          !enddo
 
           do 221 ii=1,PLpL                      ! pattern length phi, coarse (L level)
              i1=(ii-P1)*2-1                          ! Corresponding row, level L-1 (phi, fine)
              do 27 i=(P1+1),(PLtL-P1)              ! along theta column, coarse
               i2=(i-P1)*2-1                          ! Corresponding column, level L-1 (theta, fine, odd)
-              E_Fr(:,i1,i2)=tempr1(:,ii,i)! No Interpolation ODD points
-              E_Fi(:,i1,i2)=tempi1(:,ii,i)! No Interpolation ODD points
+              !E_Fr(:,i1,i2)=tempr1(:,ii,i)! No Interpolation ODD points
+              !E_Fi(:,i1,i2)=tempi1(:,ii,i)! No Interpolation ODD points
+              E_Fr(:,i1,i2)=tempr(:,ip,ii,i)! No Interpolation ODD points
+              E_Fi(:,i1,i2)=tempi(:,ip,ii,i)! No Interpolation ODD points
        27    continue
 
          do 28 i=(P1+1),(PLtL-P1-1)            ! along theta,coarse (L level)
@@ -169,8 +201,10 @@ integer :: mP
           E_Fr(:,i1,i2)=0                           ! Initialize
           E_Fi(:,i1,i2)=0                           ! Initialize
           do 29 mP=-P1,P
-            E_Fr(:,i1,i2)=E_Fr(:,i1,i2)+CC(mP)*tempr1(:,ii,i+mp)
-            E_Fi(:,i1,i2)=E_Fi(:,i1,i2)+CC(mP)*tempi1(:,ii,i+mp)
+            !E_Fr(:,i1,i2)=E_Fr(:,i1,i2)+CC(mP)*tempr1(:,ii,i+mp)
+            !E_Fi(:,i1,i2)=E_Fi(:,i1,i2)+CC(mP)*tempi1(:,ii,i+mp)
+            E_Fr(:,i1,i2)=E_Fr(:,i1,i2)+CC(mP)*tempr(:,ip,ii,i+mp)
+            E_Fi(:,i1,i2)=E_Fi(:,i1,i2)+CC(mP)*tempi(:,ip,ii,i+mp)
    29     continue
    28    continue
 

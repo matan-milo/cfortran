@@ -23,6 +23,7 @@
 #define MAX_EXTRA_POINTS 5
 #define MAX_GRID_FLAT_LEN 20000000
 #define TILE_SIZE 16
+#define MAX_GRID_DIM_LEN 10000
 
 struct ExtraPointsData 
 {
@@ -224,11 +225,17 @@ __global__ void interp_4_phase_seg_2_kernel(double3 *e_f_out, double3* e_f,
 __global__ void interp_4_phase_seg_3_kernel(double3 *e_f_out, double3* e_f,
 				      int totalPatches, int plPCurr, int plTCurr, int packFactor)
 {
+    //if( (blockIdx.y  == 0) && (threadIdx.y == 0) && (threadIdx.x == 0) ) {
+    //	printf("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! top of column \n");
+    //}
+    
     int patchIndex = (blockIdx.x * TILE_SIZE) + threadIdx.x;
 
-    patchIndex %= totalPatches; 
+    int flatPhiOffset = ((MAX_GRID_DIM_LEN - 1) * TILE_SIZE * packFactor * (patchIndex / (totalPatches * packFactor)));
 
-    int flatPhiIndex = (((blockIdx.y * TILE_SIZE) + threadIdx.y) * packFactor) + (threadIdx.x / totalPatches);
+    patchIndex %= totalPatches;
+
+    int flatPhiIndex = flatPhiOffset + (((blockIdx.y * TILE_SIZE) + threadIdx.y) * packFactor) + (threadIdx.x / totalPatches);
     int phiIndex = flatPhiIndex % (plPCurr/* + 4*/);
     
     int thetaIndex = flatPhiIndex / (plPCurr/* + 4*/);
@@ -240,6 +247,11 @@ __global__ void interp_4_phase_seg_3_kernel(double3 *e_f_out, double3* e_f,
 
     int srcThetaStride = (plPCurr + 4) * totalPatches;
     int srcIndex = (thetaIndex * srcThetaStride) + ((phiIndex + 2) * totalPatches) + patchIndex;
+
+    if( (blockIdx.y  == 0) && (threadIdx.y == 3) && (threadIdx.x == 4) ) {
+    	printf("!!!!!!!!!!!!!!!!!!!!!!!!!! blockIdx.x = %d, blockIdx.y = %d, flatPhiOffset = %d, patchIndex = %d, tileX = %d, tileY = %d\n", blockIdx.x, 
+	blockIdx.y, flatPhiOffset, patchIndex, tileX, tileY);
+    }
     
     efTile[tileY][tileX] = e_f[srcIndex];
 
@@ -266,8 +278,8 @@ __global__ void interp_4_phase_seg_3_kernel(double3 *e_f_out, double3* e_f,
     // inTileX = outPatchIdx + ((TILE_SIZE / totalPatches) * ((outFlatPhi % totalPatches) * totalPatches)
     // inTileY = (outFlatPhi / packFactor)
 
-    int firstPatch = (blockIdx.x * TILE_SIZE); // no need for packFactor here. if (totalPatches < tileSize) then there will be only 1 block in X
-    int firstFlatPhi = (blockIdx.y * TILE_SIZE) * packFactor;
+    int firstPatch = (blockIdx.x * TILE_SIZE) % (totalPatches /*  * packFactor*/);
+    int firstFlatPhi = flatPhiOffset + (blockIdx.y * TILE_SIZE) * packFactor;
     int patchStride = plPCurr * plTCurr;
     int outPatchIdx = threadIdx.y / packFactor;
     int outFlatPhiIdx = threadIdx.x + ((TILE_SIZE) * (threadIdx.y % packFactor));
@@ -277,7 +289,7 @@ __global__ void interp_4_phase_seg_3_kernel(double3 *e_f_out, double3* e_f,
     	return;
     }
 
-    tileX = outPatchIdx + ((TILE_SIZE / totalPatches) / packFactor) * ((outFlatPhiIdx % totalPatches) * totalPatches);
+    tileX = outPatchIdx + (((TILE_SIZE & (~totalPatches)) / totalPatches) / packFactor) * ((outFlatPhiIdx % totalPatches) * totalPatches);
     tileY = outFlatPhiIdx / packFactor;
     
     //if( (blockIdx.y == 0) && (threadIdx.x <= 11) && (threadIdx.y <= 1)) {
@@ -286,6 +298,10 @@ __global__ void interp_4_phase_seg_3_kernel(double3 *e_f_out, double3* e_f,
     //}
  
     e_f_out[dstIndex] = efTile[tileY][tileX]; 
+
+    if( (blockIdx.y  == 0) && (threadIdx.y == 3) && (threadIdx.x == 4) ) {
+    	printf("!!!!!!!!!!!!!!!!!!!!!!!!!!!!  tileX: %d, tileY: %d, output written to %d\n", tileX, tileY, dstIndex);
+    }
 }
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -409,13 +425,18 @@ void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, in
     int packFactor = max(TILE_SIZE / patches, 1);
     
     blocksPerGrid.y = (blocksPerGrid.y + packFactor - 1) / packFactor;
-    /*
+
+    // corrections for cases where grid y dimension exceeds limit:
+    blocksPerGrid.x *= (blocksPerGrid.y / (MAX_GRID_DIM_LEN - 1)) + 1;
+    blocksPerGrid.y = min((MAX_GRID_DIM_LEN - 1), blocksPerGrid.y);
+
+    /**/
     std::cout << "launching phase4 seg3 with " << patches << " patches, " << *plplm1 << " phi-indices, " << 
 	*pltlm1 <<" theta indices" << std::endl <<
 	"total of " << elements << " elements in " << elements * 3 * sizeof(double) << " bytes" << std::endl << 
 	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl << 
-	"total threads: " << totalThreads << " packFactor: " << packFactor << std::endl;
-    */
+	"total threads: " << blocksPerGrid.y << " packFactor: " << packFactor << std::endl;
+   
     startClock = clock();
 
     interp_4_phase_seg_3_kernel<<<blocksPerGrid, threadsPerBlock>>> 
@@ -531,7 +552,7 @@ void iterative_4_phase_host_rt_(int *p, int *p1, double *cc, int *ipb, int *ipe,
     interp_4_phase_seg_1_kernel<<<blocksPerGrid, threadsPerBlock>>> 
     	((double3 *) d_temp, (double3 *) d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
     
-    /**/
+  /**/
     cudaDeviceSynchronize();    
 
     std::cout << "launching phase4 seg2 with " << patches << " patches, " << *plpl << " phi-indices, " << 
