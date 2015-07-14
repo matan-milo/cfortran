@@ -58,6 +58,8 @@ real :: tStart, tEnd
 	plt0=plt(0)
           isize=40000000/2
 !CALL CPU_TIME(T0)
+  	CALL add_prof_marker(1)
+
           ALLOCATE(tempr(3,isize))
           ALLOCATE(tempi(3,isize))
           ALLOCATE(e_f_1r(3,isize))
@@ -65,18 +67,20 @@ real :: tStart, tEnd
 
       do L=NL - 0,NL - 0,(1)                        ! for all Levels
        PRINT *,'L=',L
+  	CALL add_prof_marker(2)
 	call iterative_1_phase(1, ipe(l)- ipb(l) + 1,plp(l),plt(l),tempr,tempi)
         
         call CPU_TIME(tStart)
         
-	!call iterative_4_phase_host(p,p1,cc, 1, ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1r,tempr, 16, 3)
-        !call iterative_4_phase_host(p,p1,cc, 1, ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1i,tempi, 16, 3)
+	call iterative_4_phase_host(p,p1,cc, 1, ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1r,tempr, 16, 3)
+        call iterative_4_phase_host(p,p1,cc, 1, ipe(l) - ipb(l) + 1,plp(l),plt(l),plp(l-1),plt(l-1),e_f_1i,tempi, 16, 3)
 
-        call iterative_4_phase(p,p1,cc,plp0,plt0,ipb(l),ipe(l),plp(l),plt(l),plp(l-1),plt(l-1),e_f_1r,e_f_1i,tempr,tempi)
+        !call iterative_4_phase(p,p1,cc,plp0,plt0,ipb(l),ipe(l),plp(l),plt(l),plp(l-1),plt(l-1),e_f_1r,e_f_1i,tempr,tempi)
 	call CPU_TIME(tEnd)
 	print*, "interpolation total elapsed time: ", tEnd - tStart
 	enddo
 	l=NL - 0
+  	CALL add_prof_marker(3)
         call iterative_out(ipb(l),ipe(l),plp(l-1),plt(l-1),e_f_1r,e_f_1i)
 
 	end
@@ -199,6 +203,7 @@ real*8   e_f_1i(3,plplm1,pltlm1,ipbl:ipel)
 
 	print*,'ipbL,ipeL =',ipbL,ipeL,PLtLm1,PLpLm1 
        do 2110 ip=ipbL,ipeL                  ! for all L level patches (small patches)
+  	CALL add_prof_marker(ip)
             do i=1,PLtLm1                          ! pattern lengt
            do  ii=1,PLpLm1                          ! pattern length
 	write(33,*) E_F_1r(1,ii,i,ip),E_F_1i(1,ii,i,ip)
