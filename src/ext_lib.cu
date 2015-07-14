@@ -27,6 +27,14 @@
 #define TILE_SIZE 16
 #define MAX_GRID_DIM_LEN 0x10000
 
+#ifdef SINGLE_PRECISION_INTERP
+typedef float real;
+typedef float3 real3;
+#else
+typedef double real;
+typedef double3 real3;
+#endif
+
 struct ExtraPointsData 
 {
     int at[MAX_EXTRA_POINTS];
@@ -34,10 +42,10 @@ struct ExtraPointsData
 
 struct CCData
 {
-    double at[MAX_EXTRA_POINTS];
+    real at[MAX_EXTRA_POINTS];
 };
 
-__device__ double3& operator +=(double3 &lhs, double3 rhs)
+__device__ real3& operator +=(real3 &lhs, real3 rhs)
 {
     lhs.x += rhs.x;
     lhs.y += rhs.y;
@@ -46,9 +54,9 @@ __device__ double3& operator +=(double3 &lhs, double3 rhs)
     return lhs;
 }
 
-__device__ double3 operator *(double3 &lhs, double rhs)
+__device__ real3 operator *(real3 &lhs, real rhs)
 {
-    double3 result;    
+    real3 result;    
 
     result.x = lhs.x * rhs;
     result.y = lhs.y * rhs;
@@ -57,7 +65,7 @@ __device__ double3 operator *(double3 &lhs, double rhs)
     return result;
 }
 
-__device__ double3& operator <<(double3 &lhs, double rhs)
+__device__ real3& operator <<(real3 &lhs, real rhs)
 {
     lhs.x = rhs;
     lhs.y = rhs;
@@ -66,7 +74,7 @@ __device__ double3& operator <<(double3 &lhs, double rhs)
     return lhs;
 }
 
-__global__ void interp_4_phase_seg_1_kernel(double3 *temp, double3* e_f,
+__global__ void interp_4_phase_seg_1_kernel(real3 *temp, real3* e_f,
 				      int totalPatches, int plPCurr, int plTCurr, 
 			 	      int plPNext, int plTNext, ExtraPointsData extraPoints, 
 				      int extraPointsLen, int zeroIndex, CCData CC)
@@ -81,8 +89,8 @@ __global__ void interp_4_phase_seg_1_kernel(double3 *temp, double3* e_f,
     int phiIndex((i / phiStride) % plPCurr);
     int thetaIndex(i / thetaStride);
 
-    double3 inputField[MAX_EXTRA_POINTS];
-    double3 outputField;
+    real3 inputField[MAX_EXTRA_POINTS];
+    real3 outputField;
        
      // TBD: accommodate for non-zero lower-bounds as well:
     if( thetaIndex >= (plTCurr - 1) ) {
@@ -132,7 +140,7 @@ __global__ void interp_4_phase_seg_1_kernel(double3 *temp, double3* e_f,
     e_f[absoluteIndex] = outputField;
 }
 
-__global__ void interp_4_phase_seg_2_kernel(double3 *e_f_out, double3* e_f,
+__global__ void interp_4_phase_seg_2_kernel(real3 *e_f_out, real3* e_f,
 				      int totalPatches, int plPCurr, int plTCurr, 
 			 	      int plPNext, int plTNext, ExtraPointsData extraPoints, 
 				      int extraPointsLen, int zeroIndex, CCData CC)
@@ -147,8 +155,8 @@ __global__ void interp_4_phase_seg_2_kernel(double3 *e_f_out, double3* e_f,
     int phiIndex((i / phiStride) % plPCurr);
     int thetaIndex(i / thetaStride);
 
-    double3 inputField[MAX_EXTRA_POINTS];
-    double3 outputField;
+    real3 inputField[MAX_EXTRA_POINTS];
+    real3 outputField;
        
     // TBD: accommodate for non-zero lower-bounds as well:
     if( thetaIndex >= (plTCurr - 1) ) {
@@ -224,7 +232,7 @@ __global__ void interp_4_phase_seg_2_kernel(double3 *e_f_out, double3* e_f,
     e_f_out[absoluteIndex] = outputField;
 }
 
-__global__ void interp_4_phase_seg_3_kernel(double3 *e_f_out, double3* e_f,
+__global__ void interp_4_phase_seg_3_kernel(real3 *e_f_out, real3* e_f,
 				      int totalPatches, int plPCurr, int plTCurr, int packFactor)
 {
     //if( (blockIdx.y  == 0) && (threadIdx.y == 0) && (threadIdx.x == 0) ) {
@@ -242,7 +250,7 @@ __global__ void interp_4_phase_seg_3_kernel(double3 *e_f_out, double3* e_f,
     
     int thetaIndex = flatPhiIndex / (plPCurr/* + 4*/);
 
-    __shared__ double3 efTile[TILE_SIZE][TILE_SIZE + 1];
+    __shared__ real3 efTile[TILE_SIZE][TILE_SIZE + 1];
 
     int tileX = threadIdx.x;//patchIndex % 16;
     int tileY = threadIdx.y;//flatPhiIndex % 16;
@@ -324,20 +332,24 @@ void add_prof_marker_(int *ordinal)
     nvtxRangePop();
 }
 
-void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, int *plpl, int *pltl, 
-                       int *plplm1, int *pltlm1, double *e_f_l, double *temp, int *tile_size, int *threads_factor)
+void iterative_4_phase_host_(int *p, int *p1, real *cc, int *ipb, int *ipe, int *plpl, int *pltl, 
+                       int *plplm1, int *pltlm1, real *e_f_l, real *temp, int *tile_size, int *threads_factor)
 {
-    int gridSizeBytes(3 * MAX_GRID_FLAT_LEN * sizeof(double));
+    int gridSizeBytes(3 * MAX_GRID_FLAT_LEN * sizeof(real));
     int devRc;
-    double *d_temp(0);
-    double *d_e_f_l(0);
-    double *d_e_f_l_out(0);
+    real *d_temp(0);
+    real *d_e_f_l(0);
+    real *d_e_f_l_out(0);
     double gpuTotalTime(0);
     clock_t startClock, endClock;
     clock_t globalStartClock, globalEndClock;
 
     globalStartClock = clock();
     startClock = clock();
+
+#ifdef SINGLE_PRECISION_INTERP
+    std::cout << "-------- ATTENTION! RUNNING IN SINGLE PRECISION MODE! --------" << std::endl;
+#endif
 
     cudaMalloc(&d_temp, gridSizeBytes);
     cudaMalloc(&d_e_f_l, gridSizeBytes);
@@ -386,13 +398,13 @@ void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, in
     /*
     std::cout << "launching phase4 seg1 with " << patches << " patches, " << *plpl << " phi-indices, " << 
 	*pltl <<" theta indices" << std::endl <<
-	"total of " << elements << " elements in " << elements * 3 * sizeof(double) << " bytes" << std::endl << 
+	"total of " << elements << " elements in " << elements * 3 * sizeof(real) << " bytes" << std::endl << 
 	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
     */
     startClock = clock();
 
     interp_4_phase_seg_1_kernel<<<blocksPerGrid, threadsPerBlock>>> 
-    	((double3 *) d_temp, (double3 *) d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
+    	((real3 *) d_temp, (real3 *) d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
 
     devRc = cudaGetLastError();
     if(devRc) {
@@ -406,13 +418,13 @@ void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, in
     /*
     std::cout << "launching phase4 seg2 with " << patches << " patches, " << *plpl << " phi-indices, " << 
 	*pltl <<" theta indices" << std::endl <<
-	"total of " << elements << " elements in " << elements * 3 * sizeof(double) << " bytes" << std::endl << 
+	"total of " << elements << " elements in " << elements * 3 * sizeof(real) << " bytes" << std::endl << 
 	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
     */
     startClock = clock();
 
     interp_4_phase_seg_2_kernel<<<blocksPerGrid, threadsPerBlock>>> 
-    	((double3 *) d_e_f_l, (double3 *) d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
+    	((real3 *) d_e_f_l, (real3 *) d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
 
     devRc = cudaGetLastError();
     if(devRc) {
@@ -444,14 +456,14 @@ void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, in
     /**/
     std::cout << "launching phase4 seg3 with " << patches << " patches, " << *plplm1 << " phi-indices, " << 
 	*pltlm1 <<" theta indices" << std::endl <<
-	"total of " << elements << " elements in " << elements * 3 * sizeof(double) << " bytes" << std::endl << 
+	"total of " << elements << " elements in " << elements * 3 * sizeof(real) << " bytes" << std::endl << 
 	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl << 
 	"total threads: " << blocksPerGrid.y << " packFactor: " << packFactor << std::endl;
    
     startClock = clock();
 
     interp_4_phase_seg_3_kernel<<<blocksPerGrid, threadsPerBlock>>> 
-    	((double3 *) d_e_f_l_out, (double3 *) d_e_f_l, patches, *plplm1, *pltlm1, packFactor);
+    	((real3 *) d_e_f_l_out, (real3 *) d_e_f_l, patches, *plplm1, *pltlm1, packFactor);
 
     devRc = cudaGetLastError();
     if(devRc) {
@@ -510,13 +522,17 @@ void iterative_4_phase_host_(int *p, int *p1, double *cc, int *ipb, int *ipe, in
 // d_e_f_l: device memory for intermediate results, must be pre-allocated to the same size as E_F_1r in driver.
 // d_temp: device memory containing input as in tempr/tempi argumets to interative_4_phase CPU version.
 
-void iterative_4_phase_host_rt_(int *p, int *p1, double *cc, int *ipb, int *ipe, int *plpl, int *pltl, 
-                       int *plplm1, int *pltlm1, double *d_e_f_l_out, double *d_e_f_l, double *d_temp, int *tile_size, int *threads_factor)
+void iterative_4_phase_host_rt_(int *p, int *p1, real *cc, int *ipb, int *ipe, int *plpl, int *pltl, 
+                       int *plplm1, int *pltlm1, real *d_e_f_l_out, real *d_e_f_l, real *d_temp, int *tile_size, int *threads_factor)
 {
     int patches(0), elements(0);
     dim3 threadsPerBlock, blocksPerGrid;
     ExtraPointsData extraPoints;
     CCData CC;
+
+#ifdef SINGLE_PRECISION_INTERP
+    std::cout << "-------- ATTENTION! RUNNING IN SINGLE PRECISION MODE! --------" << std::endl;
+#endif
 
     for(int i = 0; i < 4; i++)
     {
@@ -557,11 +573,11 @@ void iterative_4_phase_host_rt_(int *p, int *p1, double *cc, int *ipb, int *ipe,
     /*
     std::cout << "launching phase4 seg1 with " << patches << " patches, " << *plpl << " phi-indices, " << 
 	*pltl <<" theta indices" << std::endl <<
-	"total of " << elements << " elements in " << elements * 3 * sizeof(double) << " bytes" << std::endl << 
+	"total of " << elements << " elements in " << elements * 3 * sizeof(real) << " bytes" << std::endl << 
 	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
     */
     interp_4_phase_seg_1_kernel<<<blocksPerGrid, threadsPerBlock>>> 
-    	((double3 *) d_temp, (double3 *) d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
+    	((real3 *) d_temp, (real3 *) d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
 
     int devRc = cudaGetLastError();
     if(devRc) {
@@ -573,11 +589,11 @@ void iterative_4_phase_host_rt_(int *p, int *p1, double *cc, int *ipb, int *ipe,
     /*
     std::cout << "launching phase4 seg2 with " << patches << " patches, " << *plpl << " phi-indices, " << 
 	*pltl <<" theta indices" << std::endl <<
-	"total of " << elements << " elements in " << elements * 3 * sizeof(double) << " bytes" << std::endl << 
+	"total of " << elements << " elements in " << elements * 3 * sizeof(real) << " bytes" << std::endl << 
 	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
     */
     interp_4_phase_seg_2_kernel<<<blocksPerGrid, threadsPerBlock>>> 
-    	((double3 *) d_e_f_l, (double3 *) d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
+    	((real3 *) d_e_f_l, (real3 *) d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
 
     devRc = cudaGetLastError();
     if(devRc) {
@@ -601,12 +617,12 @@ void iterative_4_phase_host_rt_(int *p, int *p1, double *cc, int *ipb, int *ipe,
     /*
     std::cout << "launching phase4 seg3 with " << patches << " patches, " << *plplm1 << " phi-indices, " << 
 	*pltlm1 <<" theta indices" << std::endl <<
-	"total of " << elements << " elements in " << elements * 3 * sizeof(double) << " bytes" << std::endl << 
+	"total of " << elements << " elements in " << elements * 3 * sizeof(real) << " bytes" << std::endl << 
 	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl <<
 	"total threads: " << totalThreads << " packFactor: " << packFactor << std::endl;
     */
     interp_4_phase_seg_3_kernel<<<blocksPerGrid, threadsPerBlock>>> 
-    	((double3 *) d_e_f_l_out, (double3 *) d_e_f_l, patches, *plplm1, *pltlm1, packFactor);
+    	((real3 *) d_e_f_l_out, (real3 *) d_e_f_l, patches, *plplm1, *pltlm1, packFactor);
 
     devRc = cudaGetLastError();
     if(devRc) {
