@@ -86,7 +86,7 @@ __global__ void integration_seg_1_kernel(real3 *C_grid_rhat1,
 				 int nWi,
                                  real k0)
 {
-    int i((blockIdx.x * blockDim.x) + threadIdx.x);
+    int i((((50000 * blockIdx.y) + blockIdx.x) * blockDim.x) + threadIdx.x);
     int totalPatches = ipe - ipb + 1;
 
     int patchStride(plt * plp);
@@ -249,7 +249,7 @@ void fnlvl_integration_(real **d_C_grid_rhat1,
                         int *nWi,
                         real *k0)
 {
-    int patches(0), elements(0);
+    int patches(0), elements(0), blocks;
     dim3 threadsPerBlock, blocksPerGrid;
 
 #ifdef SINGLE_PRECISION_INTERP
@@ -262,7 +262,9 @@ void fnlvl_integration_(real **d_C_grid_rhat1,
 
     threadsPerBlock = 256;
 
-    blocksPerGrid = (elements + (threadsPerBlock.x - 1)) / threadsPerBlock.x;
+    blocks = elements + (threadsPerBlock.x - 1);
+    blocksPerGrid.x = min(blocks / threadsPerBlock.x, 50000);
+    blocksPerGrid.y = (((blocks / threadsPerBlock.x) + 49999) / 50000);
     /*
     std::cout << "launching phase4 seg1 with " << patches << " patches, " << *plpl << " phi-indices, " << 
 	*pltl <<" theta indices" << std::endl <<
@@ -271,7 +273,7 @@ void fnlvl_integration_(real **d_C_grid_rhat1,
     */
     std::cout << "launching phase4 seg1 with " << patches << " patches, " << *plp << " phi-indices, " << 
 	*plt << " theta indices " << std::endl;
-    std::cout << "block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
+    std::cout << "block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " X " << blocksPerGrid.y<< " blocks" << std::endl;
 
     std::cout <<  " d_C_grid_rhat1: " << *d_C_grid_rhat1 << std::endl;
     std::cout <<  " d_uc: " << *d_uc << std::endl;

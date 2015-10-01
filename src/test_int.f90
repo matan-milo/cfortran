@@ -238,7 +238,7 @@ ALLOCATE(Uc_ref(dims(1), dims(2), dims(3), dims(4)))
 print *, 'received host array pointer: ', loc(Uc_ref), ', ', product(shape(Uc))*8, 'bytes'
 call LoadArray(Uc_ref, dims, size(dims), path)
 
-tol = 0.0000001
+tol = 0.000001
 call SetTolerance(tol)
 rc = CmpArray(Uc_ref, Uc, shape(Uc_ref), shape(Uc), size(shape(Uc_ref)), size(shape(Uc)))
 diff_count = GetDiffCount()
