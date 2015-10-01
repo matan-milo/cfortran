@@ -14,22 +14,30 @@ real*8,dimension(:,:,:),allocatable :: imag_integrand_prep_J_ip  !,integrand_pre
 real*8,dimension(:,:,:,:), allocatable :: M12_surf_sph_obs
 real*8,dimension(:,:,:,:), allocatable :: M12_sph_obs_obs
 real*8,dimension(:,:,:,:), allocatable :: Uc
+real*8,dimension(:,:,:,:), allocatable :: Uc_ref
 real*8,dimension(:,:,:), allocatable :: rprime_iwi1
 real*8,dimension(:), allocatable :: wi
+real*8,dimension(:), allocatable :: k0
 integer, dimension(:), allocatable :: ipb
 integer, dimension(:), allocatable :: ipe
 integer, dimension(:), allocatable :: plp
 integer, dimension(:), allocatable :: plt
 integer, dimension(:), allocatable :: n_wi
 
-integer*8 d_C_grid_rhat1, d_rprime_iwi1, d_real_integrand_prep_J_ip, d_imag_integrand_prep_J_ip, d_M12_surf_sph_obs, d_M12_sph_obs_obs, d_wi, d_Uc
+integer*8 :: d_C_grid_rhat1, d_rprime_iwi1, d_real_integrand_prep_J_ip, d_imag_integrand_prep_J_ip, d_M12_surf_sph_obs, d_M12_sph_obs_obs, d_wi, d_Uc
 integer, allocatable :: dims(:)
 character(len=128) :: path
 
-integer :: rc
+integer :: rc, diff_count, first_diff
 integer :: GetDeviceArray
 integer :: SetDeviceArray
 integer*8 :: AddDeviceArray
+integer :: CmpArray
+integer :: GetDiffCount
+integer :: GetFirstDiff
+real*8 :: tol
+
+!call SetTextMode(1)
 
 path = '../mlpo_gpu/data/C_grid_rhat15.arr'//char(0)
 call QueryArray(elementSize, dims, path)
@@ -126,7 +134,7 @@ d_M12_sph_obs_obs = AddDeviceArray(shape(M12_sph_obs_obs), size(shape(M12_sph_ob
 print *, 'received device array pointer: ', d_M12_sph_obs_obs
 
 print *, 'SetDeviceArray() called for C_grid_rhat1: ', loc(M12_sph_obs_obs)
-rc = SetDeviceArray(M12_sph_obs_obs, shape(M12_sph_obs_obs), size(shape(M12_sph_obs_obs)), M12_sph_obs_obs)
+rc = SetDeviceArray(M12_sph_obs_obs, shape(M12_sph_obs_obs), size(shape(M12_sph_obs_obs)), d_M12_sph_obs_obs)
 print *, 'SetDeviceArray() returned: ', rc
 
 
@@ -153,6 +161,7 @@ path = '../mlpo_gpu/data/Uc5.arr'//char(0)
 DEALLOCATE(dims)
 call QueryArray(elementSize, dims, path)
 ALLOCATE(Uc(dims(1), dims(2), dims(3), dims(4)))
+print *, 'received host array pointer: ', loc(Uc), ', ', product(shape(Uc))*8, 'bytes'
 
 d_Uc = 0
 d_Uc = AddDeviceArray(dims, size(dims))
@@ -192,15 +201,49 @@ call QueryArray(elementSize, dims, path)
 ALLOCATE(n_wi(dims(1)))
 call LoadArrayInt(n_wi, dims, size(dims), path)
 
+path = '../mlpo_gpu/data/k05.arr'//char(0)
+DEALLOCATE(dims)
+call QueryArray(elementSize, dims, path)
+ALLOCATE(k0(dims(1)))
+call LoadArray(k0, dims, size(dims), path)
 
+write (*, 1010) d_C_grid_rhat1 
+write (*, 1010) d_Uc
+write (*, 1010) d_real_integrand_prep_J_ip
+write (*, 1010) d_imag_integrand_prep_J_ip
+write (*, 1010) d_rprime_iwi1 
+write (*, 1010) d_M12_surf_sph_obs
+write (*, 1010) d_M12_sph_obs_obs
+write (*, 1010) d_wi
+print *, ipb(size(ipb))
+print *, ipe(size(ipe))
+print *, plp(size(plp))
+print *, plt(size(plt))
+print *, n_wi(1)
 
+1010 FORMAT (Z16)
 
-path = './data/Uc5.arr'//char(0)
+call fnlvl_integration(d_C_grid_rhat1, d_Uc, d_real_integrand_prep_J_ip, d_imag_integrand_prep_J_ip, d_rprime_iwi1, d_M12_surf_sph_obs, d_M12_sph_obs_obs, d_wi, ipb(size(ipb)), ipe(size(ipe)), plp(size(plp)), plt(size(plt)), n_wi(1), k0(1))
+
+path = './data/Uc_gpu.arr'//char(0)
 print *, 'GetDeviceArray() called for dst: ', loc(Uc)
 rc = GetDeviceArray(Uc, shape(Uc), size(shape(Uc)), d_Uc)
 print *, 'GetDeviceArray() returned: ', rc
 call SaveArray(Uc, shape(Uc), size(shape(Uc)), path)
 
+path = '../mlpo_gpu/data/Uc5.arr'//char(0)
+DEALLOCATE(dims)
+call QueryArray(elementSize, dims, path)
+ALLOCATE(Uc_ref(dims(1), dims(2), dims(3), dims(4)))
+print *, 'received host array pointer: ', loc(Uc_ref), ', ', product(shape(Uc))*8, 'bytes'
+call LoadArray(Uc_ref, dims, size(dims), path)
+
+tol = 0.0000001
+call SetTolerance(tol)
+rc = CmpArray(Uc_ref, Uc, shape(Uc_ref), shape(Uc), size(shape(Uc_ref)), size(shape(Uc)))
+diff_count = GetDiffCount()
+first_diff = GetFirstDiff()
+print *, 'CmpArray returned: ', rc, ' diff count: ', diff_count, 'first diff: ', first_diff
 
 end
 
