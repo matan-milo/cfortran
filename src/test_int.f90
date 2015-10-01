@@ -31,10 +31,10 @@ character(len=128) :: path
 integer :: rc, diff_count, first_diff
 integer :: GetDeviceArray
 integer :: SetDeviceArray
-integer*8 :: AddDeviceArray
+!integer*8 :: AddDeviceArray
 integer :: CmpArray
-integer :: GetDiffCount
-integer :: GetFirstDiff
+!integer :: GetDiffCount
+!integer :: GetFirstDiff
 real*8 :: tol
 
 !call SetTextMode(1)

@@ -4,7 +4,7 @@ rm -f *.o *.mod *.exe
 rm -f *.o *.mod
 
 #gfortran -fPIC -c -fcray-pointer -O3 ./UnitTestUtils/UnitTestUtilsDecl.f90
-gfortran -ffree-line-length-none -m64 -mcmodel=medium -I./UnitTestUtils -c -fcray-pointer -O3 src/test_int.f90
+gfortran -ffree-line-length-none -m64 -mcmodel=medium -I./unit_test_utils -c -fcray-pointer -O3 src/test_int.f90
 /usr/local/cuda-6.5/bin/nvcc --shared -o libtest_int.so src/test_int.cu --compiler-options '-fPIC' -L/usr/local/cuda-6.5/targets/x86_64-linux/lib/ -lnvToolsExt
 gfortran -m64 -mcmodel=medium -o test_int.exe test_int.o -lstdc++ -L/usr/local/cuda-6.5/targets/x86_64-linux/lib/ -lcudart -L. -L ./unit_test_utils -lUnitTestWrappers -ltest_int
 
