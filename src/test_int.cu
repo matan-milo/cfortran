@@ -244,12 +244,12 @@ void fnlvl_integration_(real **d_C_grid_rhat1,
                         real **d_M12_surf_sph_obs,
                         real **d_M12_sph_obs_obs,
                         real **d_i_wi,
-                        int *ipb, int *ipe,
-                        int *plp, int *plt,
-                        int *nWi,
+                        long long *ipb, long long *ipe,
+                        long long *plp, long long *plt,
+                        long long *nWi,
                         real *k0)
 {
-    int patches(0), elements(0), blocks;
+    long long patches(0), elements(0), blocks;
     dim3 threadsPerBlock, blocksPerGrid;
 
 #ifdef SINGLE_PRECISION_INTERP
@@ -263,7 +263,7 @@ void fnlvl_integration_(real **d_C_grid_rhat1,
     threadsPerBlock = 256;
 
     blocks = elements + (threadsPerBlock.x - 1);
-    blocksPerGrid.x = min(blocks / threadsPerBlock.x, 50000);
+    blocksPerGrid.x = min((int) blocks / threadsPerBlock.x, 50000);
     blocksPerGrid.y = (((blocks / threadsPerBlock.x) + 49999) / 50000);
     /*
     std::cout << "launching phase4 seg1 with " << patches << " patches, " << *plpl << " phi-indices, " << 
@@ -302,7 +302,7 @@ void fnlvl_integration_(real **d_C_grid_rhat1,
          *nWi,
          *k0);
 
-    int devRc = cudaGetLastError();
+    long long devRc = cudaGetLastError();
     //if(devRc) {
 	printf("seg 1 kernel launch returned %s\n", cudaGetErrorString(cudaGetLastError()));
     //}
