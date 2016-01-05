@@ -197,7 +197,7 @@ __global__ void agregation_seg_2_kernel(real3 *tempr_in,
     __shared__ real3 efTile[TILE_SIZE_Y][TILE_SIZE_X + 1];
 
     int tileWriteX(((1 - packed) * angleIndex) + (packed * (angleIndex / packFactor)));
-    int tileWriteY((patchIndex % blockDim.y) + ((angleIndex % packFactor) * totalPatches));
+    int tileWriteY((patchIndex % blockDim.y) + ((angleIndex * packFactor) % TILE_SIZE_Y));
     int dstIndex((angleOffset * totalPatches) + patchOffset + (threadIdx.y * blockDim.x) + threadIdx.x);
     real3 temprOut, tempiOut;
 
@@ -259,7 +259,7 @@ void agregation_(real **d_e_f_1r,
                  real **d_I_grid_rhat_ip1,
                  real **d_tempr,
                  real **d_tempi,
-#if 0
+#if 1
                  real **d_tempr_out,
                  real **d_tempi_out,
 #endif
@@ -330,7 +330,7 @@ void agregation_(real **d_e_f_1r,
     //}
   /**/
     cudaDeviceSynchronize();    
-#if 0
+#if 1
     long long packFactor(TILE_SIZE_Y / patches);
     long long packed((packFactor * patches) / TILE_SIZE_Y);
 
@@ -339,8 +339,8 @@ void agregation_(real **d_e_f_1r,
     blocksPerGrid.y = (patches + TILE_SIZE_Y - 1) / TILE_SIZE_Y;
 
     blocks = ((*plp * *plt) + TILE_SIZE_Y - 1);
-    blocksPerGrid.x = min(((int) blocks / TILE_SIZE_Y), MAX_GRID_DIM_LEN);
-    blocksPerGrid.z = (blocks + MAX_GRID_DIM_LEN - 1) / MAX_GRID_DIM_LEN;
+    blocksPerGrid.x = min(((int) blocks / TILE_SIZE_X), MAX_GRID_DIM_LEN);
+    blocksPerGrid.z = ((blocks / TILE_SIZE_X) + MAX_GRID_DIM_LEN - 1) / MAX_GRID_DIM_LEN;
 
     std::cout << "launching phase5 seg2 with " << patches << " patches, " << *plp << " phi-indices, " <<
         *plt << " theta indices " << std::endl;
