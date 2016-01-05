@@ -19,6 +19,8 @@ integer, dimension(:), allocatable :: ipe
 integer, dimension(:), allocatable :: plp
 integer, dimension(:), allocatable :: plt
 integer, dimension(:), allocatable :: iColt
+integer, dimension(:), allocatable :: nLevels
+real*8, dimension(:), allocatable :: k0
 
 integer*8 :: d_I_grid_rhat1, d_e_f_1r, d_e_f_1i, d_tempr, d_tempi, d_cen_pat_ccar_ip1
 integer, allocatable :: dims(:)
@@ -33,12 +35,24 @@ integer :: CmpArray
 !integer :: GetDiffCount
 !integer :: GetFirstDiff
 real*8 :: tol
+character(len=128) :: cmdVal 
+logical bool
 
 currL = 5
 
-textMode = 0
-call SetTextMode(textMode)
 call read_cmd_line()
+
+if( is_cmd_arg_present("--text_inputs") ) then
+    textMode = 1
+else
+    textMode = 0
+end if
+
+call SetTextMode(textMode)
+
+rc = get_cmd_arg_val("--level", cmdVal)
+read(cmdVal,*) currL
+print *, 'requested level is:', currL
 
 path = '../mlpo_gpu/data/e_f_1r'//char(48 + currL)//'.arr'//char(0)
 call QueryArray(elementSize, dims, path)
@@ -107,29 +121,6 @@ print *, 'SetDeviceArray() returned: ', rc
 
 
 
-path = '../mlpo_gpu/data/tempr'//char(48 + currL)//'.arr'//char(0)
-DEALLOCATE(dims)
-call QueryArray(elementSize, dims, path)
-ALLOCATE(tempr(dims(1), dims(2), dims(3), dims(4)))
-print *, 'received host array pointer: ', loc(tempr), ', ', product(shape(tempr))*8, 'bytes'
-
-d_tempr = 0
-d_tempr = AddDeviceArray(dims, size(dims))
-print *, 'received device array pointer: ', d_tempr
-
-
-
-
-path = '../mlpo_gpu/data/tempi'//char(48 + currL)//'.arr'//char(0)
-DEALLOCATE(dims)
-call QueryArray(elementSize, dims, path)
-ALLOCATE(tempi(dims(1), dims(2), dims(3), dims(4)))
-print *, 'received host array pointer: ', loc(tempi), ', ', product(shape(tempi))*8, 'bytes'
-
-d_tempi = 0
-d_tempi = AddDeviceArray(dims, size(dims))
-print *, 'received device array pointer: ', d_tempi
-
 
 
 
@@ -164,7 +155,50 @@ call QueryArray(elementSize, dims, path)
 ALLOCATE(iColt(dims(1)))
 call LoadArrayInt(iColt, dims, size(dims), path)
 
+path = '../mlpo_gpu/data/NL'//char(48 + currL)//'.arr'//char(0)
+DEALLOCATE(dims)
+call QueryArray(elementSize, dims, path)
+ALLOCATE(nLevels(dims(1)))
+call LoadArrayInt(nLevels, dims, size(dims), path)
 
+path = '../mlpo_gpu/data/k0'//char(48 + currL)//'.arr'//char(0)
+DEALLOCATE(dims)
+call QueryArray(elementSize, dims, path)
+ALLOCATE(k0(dims(1)))
+call LoadArray(k0, dims, size(dims), path)
+
+
+if( is_cmd_arg_present("--text_outputs") ) then
+    textMode = 1
+else
+    textMode = 0
+end if
+
+call SetTextMode(textMode)
+
+
+path = '../mlpo_gpu/data/tempr_t'//char(48 + currL)//'.arr'//char(0)
+DEALLOCATE(dims)
+call QueryArray(elementSize, dims, path)
+ALLOCATE(tempr(dims(1), dims(2), dims(3), dims(4)))
+print *, 'received host array pointer: ', loc(tempr), ', ', product(shape(tempr))*8, 'bytes'
+
+d_tempr = 0
+d_tempr = AddDeviceArray(dims, size(dims))
+print *, 'received device array pointer: ', d_tempr
+
+
+
+
+path = '../mlpo_gpu/data/tempi_t'//char(48 + currL)//'.arr'//char(0)
+DEALLOCATE(dims)
+call QueryArray(elementSize, dims, path)
+ALLOCATE(tempi(dims(1), dims(2), dims(3), dims(4)))
+print *, 'received host array pointer: ', loc(tempi), ', ', product(shape(tempi))*8, 'bytes'
+
+d_tempi = 0
+d_tempi = AddDeviceArray(dims, size(dims))
+print *, 'received device array pointer: ', d_tempi
 
 write (*, 1010) d_e_f_1r
 write (*, 1010) d_e_f_1i 
@@ -176,11 +210,15 @@ print *, ipb(1)
 print *, ipe(1)
 print *, plp(1)
 print *, plt(1)
+print *, plp(2)
+print *, plt(2)
 print *, iColt(1)
+print *, nLevels(1)
+print *, k0(1)
 
 1010 FORMAT (Z16)
 
-!call fnlvl_integration(d_C_grid_rhat1, d_Uc, d_real_integrand_prep_J_ip, d_imag_integrand_prep_J_ip, d_rprime_iwi1, d_M12_surf_sph_obs, d_M12_sph_obs_obs, d_wi, ipb(size(ipb)), ipe(size(ipe)), plp(size(plp)), plt(size(plt)), n_wi(1), k0(1))
+call agregation(d_e_f_1r, d_e_f_1i, d_cen_pat_ccar_ip1, d_I_grid_rhat1, d_tempr, d_tempi, ipb(1), ipe(1), plp(1), plt(1), plp(2), plt(2), iColt(1), currL, nLevels(1), k0(1))
 
 path = './data/tempr'//char(48 + currL)//'_gpu.arr'//char(0)
 print *, 'GetDeviceArray() called for dst: ', loc(tempr)
@@ -194,14 +232,14 @@ rc = GetDeviceArray(tempi, shape(tempi), size(shape(tempi)), d_tempi)
 print *, 'GetDeviceArray() returned: ', rc
 call SaveArray(tempi, shape(tempi), size(shape(tempi)), path)
 
-path = '../mlpo_gpu/data/tempr'//char(48 + currL)//'.arr'//char(0)
+path = '../mlpo_gpu/data/tempr_t'//char(48 + currL)//'.arr'//char(0)
 DEALLOCATE(dims)
 call QueryArray(elementSize, dims, path)
 ALLOCATE(tempr_ref(dims(1), dims(2), dims(3), dims(4)))
 print *, 'received host array pointer: ', loc(tempr_ref), ', ', product(shape(tempr_ref))*8, 'bytes'
 call LoadArray(tempr_ref, dims, size(dims), path)
 
-path = '../mlpo_gpu/data/tempi'//char(48 + currL)//'.arr'//char(0)
+path = '../mlpo_gpu/data/tempi_t'//char(48 + currL)//'.arr'//char(0)
 DEALLOCATE(dims)
 call QueryArray(elementSize, dims, path)
 ALLOCATE(tempi_ref(dims(1), dims(2), dims(3), dims(4)))
