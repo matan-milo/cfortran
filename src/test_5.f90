@@ -323,7 +323,7 @@ diff_count = GetDiffCount()
 first_diff = GetFirstDiff()
 print *, 'CmpArray returned: ', rc, ' diff count: ', diff_count, 'first diff: ', first_diff
 
-rc = CmpArray(tempi_out_ref, tempi, shape(tempi_out_ref), shape(tempi_out), size(shape(tempi_out_ref)), size(shape(tempi_out)))
+rc = CmpArray(tempi_out_ref, tempi_out, shape(tempi_out_ref), shape(tempi_out), size(shape(tempi_out_ref)), size(shape(tempi_out)))
 diff_count = GetDiffCount()
 first_diff = GetFirstDiff()
 print *, 'CmpArray returned: ', rc, ' diff count: ', diff_count, 'first diff: ', first_diff

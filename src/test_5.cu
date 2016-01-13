@@ -174,38 +174,55 @@ __global__ void agregation_seg_2_kernel(real3 *tempr_in,
                                  real3 *tempi_in,
                                  real3 *tempr_out,
                                  real3 *tempi_out,
-				 int totalPatches, 
-			 	 int plp, int plt,
-				 int packFactor,
-				 int packed)
+				 long long totalPatches, 
+			 	 long long plp, long long plt,
+				 long long packFactor,
+				 long long packed)
 {
     //int totalPatches(ipe - ipb + 1);
     int patchStride(plt * plp);
     //int thetaStride(plp);
     int patchOffset(blockIdx.y * blockDim.y);
-    int angleOffset(((blockIdx.z * 50000) + blockIdx.x) * blockDim.x) ;
-
-    //if( thetaOffset >= plt ) {
-    //    return;
+    int angleOffset(((blockIdx.z * 50000) + blockIdx.x) * blockDim.x * ((1 - packed) + packFactor)) ;
+   
+    //if( (blockIdx.x > 0) /*|| (blockIdx.y != 0)*/ ) {
+    //	return;
     //}
-    
+ 
     int patchIndex(threadIdx.y % totalPatches);
     int angleIndex((blockDim.x * (threadIdx.y / totalPatches))+ threadIdx.x);
     //int phiOffset(angleIndex % plp);
     //int thetaOffset(angleIndex / plp);
 
+    //if( ((angleOffset + angleIndex) / plp)  >= plt ) {
+    //    return;
+    //}
+
     __shared__ real3 efTile[TILE_SIZE_Y][TILE_SIZE_X + 1];
 
-    int tileWriteX(((1 - packed) * angleIndex) + (packed * (angleIndex / packFactor)));
-    int tileWriteY((patchIndex % blockDim.y) + ((angleIndex * packFactor) % TILE_SIZE_Y));
-    int dstIndex((angleOffset * totalPatches) + patchOffset + (threadIdx.y * blockDim.x) + threadIdx.x);
-    real3 temprOut, tempiOut;
+    int tileWriteX(/*threadIdx.x*/((1 - packed) * angleIndex) + (packed * (angleIndex / packFactor)));
+    int tileWriteY(/*threadIdx.y*/(patchIndex % blockDim.y) + (packed * ((angleIndex % packFactor) * totalPatches)));
+    real3 temprOut, tempiOut, tempIn;
 
-    efTile[tileWriteY][tileWriteX] = tempr_in[((patchOffset + patchIndex) * patchStride) + (angleOffset + angleIndex)];
+    //tempIn.x = patchOffset + patchIndex;
+    //tempIn.y = (angleOffset + angleIndex) % plp;
+    //tempIn.z = (angleOffset + angleIndex) / plp;
+
+    tempIn = tempr_in[((patchOffset + patchIndex) * patchStride) + (angleOffset + angleIndex)];
+    efTile[tileWriteY][tileWriteX] = tempIn;
     __syncthreads();
     temprOut = efTile[threadIdx.x][threadIdx.y];
+    __syncthreads();
+    
+    //tempIn.x = (threadIdx.y * blockDim.y) + threadIdx.x;
+    //tempIn.y = blockIdx.x;
+    //tempIn.z = blockIdx.y;
 
-    efTile[tileWriteY][tileWriteX] = tempi_in[((patchOffset + patchIndex) * patchStride) + (angleOffset + angleIndex)];
+    int dstIndex(((angleOffset + (threadIdx.y * ((1 - packed) + packFactor))/*angleIndex*/ + (threadIdx.x / totalPatches)) * totalPatches) + 
+                 patchOffset + (threadIdx.x % totalPatches)/*patchIndex*/  /*(threadIdx.y * blockDim.x) + threadIdx.x*/);
+     
+    tempIn = tempi_in[((patchOffset + patchIndex) * patchStride) + (angleOffset + angleIndex)];
+    efTile[tileWriteY][tileWriteX] = tempIn;
     __syncthreads();
     tempiOut = efTile[threadIdx.x][threadIdx.y];
 
@@ -213,7 +230,16 @@ __global__ void agregation_seg_2_kernel(real3 *tempr_in,
         return;
     }
 
+    //temprOut.x = patchOffset + patchIndex;
+    //temprOut.y = (angleOffset + angleIndex) % plp;
+    //temprOut.z = (angleOffset + angleIndex) / plp;
+
     tempr_out[dstIndex] = temprOut;
+
+    //tempiOut.x = (threadIdx.y * blockDim.y) + threadIdx.x;
+    //tempiOut.y = blockIdx.x;
+    //tempiOut.z = blockIdx.y;
+    
     tempi_out[dstIndex] = tempiOut;
 }
 
@@ -355,7 +381,7 @@ void agregation_(real **d_e_f_1r,
     std::cout <<  " plt: " << *plt << std::endl;
     std::cout <<  " packFactor: " << packFactor << std::endl;
     std::cout <<  " packed: " << packed << std::endl;
-
+    
     agregation_seg_2_kernel<<<blocksPerGrid, threadsPerBlock>>> ((real3 *) *d_tempr,
          (real3 *) *d_tempi,
          (real3 *) *d_tempr_out,
@@ -368,6 +394,7 @@ void agregation_(real **d_e_f_1r,
     //if(devRc) {
 	printf("seg 2 kernel launch returned %s\n", cudaGetErrorString(cudaGetLastError()));
     //}
+    
   /**/
     cudaDeviceSynchronize();    
 
