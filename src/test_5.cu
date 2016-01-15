@@ -174,10 +174,10 @@ __global__ void agregation_seg_2_kernel(real3 *tempr_in,
                                  real3 *tempi_in,
                                  real3 *tempr_out,
                                  real3 *tempi_out,
-				 long long totalPatches, 
-			 	 long long plp, long long plt,
-				 long long packFactor,
-				 long long packed)
+				 int totalPatches, 
+			 	 int plp, int plt,
+				 int packFactor,
+				 int packed)
 {
     //int totalPatches(ipe - ipb + 1);
     int patchStride(plt * plp);
@@ -357,6 +357,10 @@ void agregation_(real **d_e_f_1r,
   /**/
     cudaDeviceSynchronize();    
 #if 1
+    if( patches < 4 ) {
+        return;
+    }
+
     long long packFactor(TILE_SIZE_Y / patches);
     long long packed((packFactor * patches) / TILE_SIZE_Y);
 
