@@ -26,7 +26,7 @@
 #define MAX_GRID_FLAT_LEN 20000000
 #define TILE_SIZE_Y 16
 #define TILE_SIZE_X 16
-#define MAX_GRID_DIM_LEN 50000
+#define MIN_GRID_DIM_LEN 50000
 
 #ifdef SINGLE_PRECISION_INTERP
 typedef float real;
@@ -99,7 +99,7 @@ __global__ void agregation_seg_1_kernel(real3 *e_f_1r,
 				 int nLevels,
                                  real k0)
 {
-    int i((((50000 * blockIdx.y) + blockIdx.x) * blockDim.x) + threadIdx.x);
+    int i((((MIN_GRID_DIM_LEN * blockIdx.y) + blockIdx.x) * blockDim.x) + threadIdx.x);
     int totalPatches = ipe - ipb + 1;
 
     int patchStride(plt * plp);
@@ -183,7 +183,7 @@ __global__ void agregation_seg_2_kernel(real3 *tempr_in,
     int patchStride(plt * plp);
     //int thetaStride(plp);
     int patchOffset(blockIdx.y * blockDim.y);
-    int angleOffset(((blockIdx.z * 50000) + blockIdx.x) * blockDim.x * ((1 - packed) + packFactor)) ;
+    int angleOffset(((blockIdx.z * MIN_GRID_DIM_LEN) + blockIdx.x) * blockDim.x * ((1 - packed) + packFactor)) ;
    
     //if( (blockIdx.x > 0) /*|| (blockIdx.y != 0)*/ ) {
     //	return;
@@ -312,8 +312,8 @@ void agregation_(real **d_e_f_1r,
     threadsPerBlock = 256;
 
     blocks = elements + (threadsPerBlock.x - 1);
-    blocksPerGrid.x = min((int) blocks / threadsPerBlock.x, MAX_GRID_DIM_LEN);
-    blocksPerGrid.y = (((blocks / threadsPerBlock.x) + MAX_GRID_DIM_LEN - 1) / MAX_GRID_DIM_LEN);
+    blocksPerGrid.x = min((int) blocks / threadsPerBlock.x, MIN_GRID_DIM_LEN);
+    blocksPerGrid.y = (((blocks / threadsPerBlock.x) + MIN_GRID_DIM_LEN - 1) / MIN_GRID_DIM_LEN);
 
     std::cout << "launching phase5 seg1 with " << patches << " patches, " << *plp << " phi-indices, " << 
 	*plt << " theta indices " << std::endl;
@@ -369,8 +369,8 @@ void agregation_(real **d_e_f_1r,
     blocksPerGrid.y = (patches + TILE_SIZE_Y - 1) / TILE_SIZE_Y;
 
     blocks = ((*plp * *plt) + TILE_SIZE_Y - 1);
-    blocksPerGrid.x = min(((int) blocks / TILE_SIZE_X), MAX_GRID_DIM_LEN);
-    blocksPerGrid.z = ((blocks / TILE_SIZE_X) + MAX_GRID_DIM_LEN - 1) / MAX_GRID_DIM_LEN;
+    blocksPerGrid.x = min(((int) blocks / TILE_SIZE_X), MIN_GRID_DIM_LEN);
+    blocksPerGrid.z = ((blocks / TILE_SIZE_X) + MIN_GRID_DIM_LEN - 1) / MIN_GRID_DIM_LEN;
 
     std::cout << "launching phase5 seg2 with " << patches << " patches, " << *plp << " phi-indices, " <<
         *plt << " theta indices " << std::endl;

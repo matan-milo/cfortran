@@ -5,6 +5,7 @@
 #include <vector>
 #include <math.h>
 #include <ctime>
+#include <limits>
 #include "/usr/local/cuda-6.5/targets/x86_64-linux/include/cuda_runtime_api.h"
 #include "/usr/local/cuda-6.5/targets/x86_64-linux/include/nvToolsExt.h"
 
@@ -26,12 +27,17 @@
 #define MAX_GRID_FLAT_LEN 20000000
 #define TILE_SIZE 16
 #define MAX_GRID_DIM_LEN 0x10000
+#define TILE_SIZE_Y 16
+#define TILE_SIZE_X 16
+#define MIN_GRID_DIM_LEN 50000
 
 #ifdef SINGLE_PRECISION_INTERP
 typedef float real;
+typedef float2 real2;
 typedef float3 real3;
 #else
 typedef double real;
+typedef double2 real2;
 typedef double3 real3;
 #endif
 
@@ -72,6 +78,150 @@ __device__ real3& operator <<(real3 &lhs, real rhs)
     lhs.z = rhs;
 
     return lhs;
+}
+
+struct cmplx3
+{
+    real2 x;
+    real2 y;
+    real2 z;
+};
+
+__device__ real scalarProduct(real3 &lhs, real3 &rhs)
+{
+    real result(0);
+
+    result += lhs.x * rhs.x;
+    result += lhs.y * rhs.y;
+    result += lhs.z * rhs.z;
+
+    return result;
+}
+
+__global__ void integration_seg_1_kernel(real3 *C_grid_rhat1, 
+                                 real3 *real_integrand_prep_J_ip,
+                                 real3 *imag_integrand_prep_J_ip,
+                                 real3 *rprime_iwi1,
+                                 cmplx3 *uc,
+                                 real *M12_surf_sph_obs, 
+                                 real *M12_sph_obs_obs,
+                                 real *i_wi,
+				 int ipb, int ipe, 
+			 	 int plp, int plt,
+				 int nWi,
+                                 real k0)
+{
+    int i((((50000 * blockIdx.y) + blockIdx.x) * blockDim.x) + threadIdx.x);
+    int totalPatches = ipe - ipb + 1;
+
+    int patchStride(plt * plp);
+    int thetaStride(plp); 
+	
+    int patchIndex(i / patchStride);
+    int thetaIndex((i / thetaStride) % plt);
+    int phiIndex(i % plp);
+
+    real surf[3][3];
+    real3 rTmp, iTmp, ru, iu;
+    real3 rHat, rPrime;
+    real scalC;
+    real rDepthTrans, iDepthTrans;
+    real rETheta(0), iETheta(0);
+    real rEPhi(0), iEPhi(0), iWi;
+    cmplx3 cmplx;
+       
+     // TBD: accommodate for non-zero lower-bounds as well:
+    if( patchIndex > (totalPatches - 1) ) {
+	return;
+    }
+    
+    //if( thetaIndex >= plt ) {
+    //    return;
+    //}
+
+    rTmp.x = 1;
+    iTmp.x = 1;
+    rTmp.y = 1;
+    iTmp.y = 1;
+    rTmp.z = 1;
+    iTmp.z = 1;
+ 
+    for(int wi = 0; wi < nWi; wi++) {
+        rTmp = real_integrand_prep_J_ip[(ipb - 1 + patchIndex) * nWi + wi];
+
+        surf[0][0] = M12_surf_sph_obs[0*3*patchStride + 0*patchStride + thetaIndex*plp + phiIndex];
+        ru.x = rTmp.x * surf[0][0];
+        surf[0][1] = M12_surf_sph_obs[0*3*patchStride + 1*patchStride + thetaIndex*plp + phiIndex];
+        ru.y = rTmp.x * surf[0][1];
+        surf[0][2] = M12_surf_sph_obs[0*3*patchStride + 2*patchStride + thetaIndex*plp + phiIndex];
+        ru.z = rTmp.x * surf[0][2];
+        iTmp = imag_integrand_prep_J_ip[(ipb - 1 + patchIndex) * nWi + wi];
+        iu.x = iTmp.x * surf[0][0];
+        iu.y = iTmp.x * surf[0][1];
+        iu.z = iTmp.x * surf[0][2];
+
+        surf[1][0] = M12_surf_sph_obs[1*3*patchStride + 0*patchStride + thetaIndex*plp + phiIndex];
+        ru.x += rTmp.y * surf[1][0];
+        iu.x += iTmp.y * surf[1][0];
+        surf[1][1] = M12_surf_sph_obs[1*3*patchStride + 1*patchStride + thetaIndex*plp + phiIndex];
+        ru.y += rTmp.y * surf[1][1];
+        iu.y += iTmp.y * surf[1][1];
+        surf[1][2] = M12_surf_sph_obs[1*3*patchStride + 2*patchStride + thetaIndex*plp + phiIndex];
+        ru.z += rTmp.y * surf[1][2];
+        iu.z += iTmp.y * surf[1][2];
+
+        surf[2][0] = M12_surf_sph_obs[2*3*patchStride + 0*patchStride + thetaIndex*plp + phiIndex];
+        ru.x += rTmp.z * surf[2][0];
+        iu.x += iTmp.z * surf[2][0];
+        surf[2][1] = M12_surf_sph_obs[2*3*patchStride + 1*patchStride + thetaIndex*plp + phiIndex];
+        ru.y += rTmp.z * surf[2][1];
+        iu.y += iTmp.z * surf[2][1];
+        surf[2][2] = M12_surf_sph_obs[2*3*patchStride + 2*patchStride + thetaIndex*plp + phiIndex];
+        ru.z += rTmp.z * surf[2][2];
+        iu.z += iTmp.z * surf[2][2];
+
+        rHat = C_grid_rhat1[thetaIndex*plp + phiIndex];
+        rPrime = rprime_iwi1[(ipb - 1 + patchIndex)*nWi + wi];
+        scalC = (rHat.x * rPrime.x) + (rHat.y * rPrime.y) + (rHat.z * rPrime.z);
+        scalC *= k0;
+
+        sincos(scalC, &iDepthTrans, &rDepthTrans);
+
+        iWi = i_wi[wi];
+        rETheta = rETheta + (ru.x * rDepthTrans - iu.x * iDepthTrans) * iWi;
+        iETheta = iETheta + (rDepthTrans * iu.x + ru.x * iDepthTrans) * iWi;
+        rEPhi = rEPhi + (ru.y * rDepthTrans - iu.y * iDepthTrans) * iWi;
+        iEPhi = iEPhi + (rDepthTrans * iu.y + ru.y * iDepthTrans) * iWi;
+    }
+
+    surf[0][0] = M12_sph_obs_obs[0*3*patchStride + 0*patchStride + thetaIndex*plp + phiIndex];
+    ru.x =  surf[0][0] * rETheta;
+    iu.x =  surf[0][0] * iETheta;
+    surf[0][1] = M12_sph_obs_obs[0*3*patchStride + 1*patchStride + thetaIndex*plp + phiIndex];
+    ru.y =  surf[0][1] * rETheta;
+    iu.y =  surf[0][1] * iETheta;
+    surf[0][2] = M12_sph_obs_obs[0*3*patchStride + 2*patchStride + thetaIndex*plp + phiIndex];
+    ru.z =  surf[0][2] * rETheta;
+    iu.z =  surf[0][2] * iETheta;
+
+    surf[1][0] = M12_sph_obs_obs[1*3*patchStride + 0*patchStride + thetaIndex*plp + phiIndex];
+    ru.x += surf[1][0] * rEPhi;
+    iu.x += surf[1][0] * iEPhi;
+    surf[1][1] = M12_sph_obs_obs[1*3*patchStride + 1*patchStride + thetaIndex*plp + phiIndex];
+    ru.y += surf[1][1] * rEPhi;
+    iu.y += surf[1][1] * iEPhi;
+    surf[1][2] = M12_sph_obs_obs[1*3*patchStride + 2*patchStride + thetaIndex*plp + phiIndex];
+    ru.z += surf[1][2] * rEPhi;
+    iu.z += surf[1][2] * iEPhi;
+    
+    cmplx.x.x = ru.x;
+    cmplx.x.y = iu.x;
+    cmplx.y.x = ru.y;
+    cmplx.y.y = iu.y;
+    cmplx.z.x = ru.z;
+    cmplx.z.y = iu.z;
+    
+    uc[thetaIndex*plp*totalPatches + phiIndex*totalPatches + patchIndex] = cmplx; 
 }
 
 __global__ void interp_4_phase_seg_1_kernel(real3 *temp, real3* e_f,
@@ -313,6 +463,166 @@ __global__ void interp_4_phase_seg_3_kernel(real3 *e_f_out, real3* e_f,
     //	printf("!!!!!!!!!!!!!!!!!!!!!!!!!!!!  tileX: %d, tileY: %d, output written to %d\n", tileX, tileY, dstIndex);
     //}
 }
+
+__global__ void agregation_seg_1_kernel(real3 *e_f_1r, 
+                                 real3 *e_f_1i,
+                                 real3 *cen_pat_ccar1,
+                                 real3 *I_grid_rhat_ip1,
+                                 real3 *tempr, 
+                                 real3 *tempi,
+				 int ipb, int ipe, 
+			 	 int plp, int plt,
+                                 int plp0, int plt0,
+				 int iColt, 
+				 int currLevel,
+				 int nLevels,
+                                 real k0)
+{
+    int i((((MIN_GRID_DIM_LEN * blockIdx.y) + blockIdx.x) * blockDim.x) + threadIdx.x);
+    int totalPatches = ipe - ipb + 1;
+
+    int patchStride(plt * plp);
+    int thetaStride(plp); 
+	
+    int patchIndex(i / patchStride);
+    int outPatchIndex(0), currPatch(0);
+    int thetaIndex((i / thetaStride) % plt);
+    int phiIndex(i % plp);
+
+    real3 rTmp, iTmp, efrTmp, efiTmp;
+    real3 rHat, cntr;
+    real scalF(0);
+    real rDepthTrans(0), iDepthTrans(0);
+       
+    // each thread is to handle 4 adjacent patches of finer level:
+    if( patchIndex > (totalPatches/4 - 1) ) {
+	return;
+    }
+    
+    outPatchIndex = patchIndex;
+    patchIndex *= 4;
+
+    rHat = I_grid_rhat_ip1[iColt*(nLevels + 1)*plp0*plt0 + (currLevel-1)*plp0*plt0 + thetaIndex*plp0 + phiIndex];
+    /*
+    if( isnan(rHat.x) || isnan(rHat.y) || isnan(rHat.z) ) {
+        printf("NAN!!!! patch %d, theta %d, rHat = (%f, %f, %f)\n", patchIndex, thetaIndex, rHat.x, rHat.y, rHat.z);
+        rHat << 0;
+    }
+    if( isinf(rHat.x) || isinf(rHat.y) || isinf(rHat.z) ) {
+        printf("INF!!!! patch %d, theta %d, rHat = (%f, %f, %f)\n", patchIndex, thetaIndex, rHat.x, rHat.y, rHat.z);
+        rHat << 0;
+    }
+    */
+    //rHat << 0;
+
+    rTmp << 0;
+    iTmp << 0;  
+    for(int ip = 0; ip < 4; ip++) {
+        currPatch = patchIndex + ip;
+        
+        //cntr << 0;
+        cntr = cen_pat_ccar1[(ipb + currPatch - 1)*nLevels + currLevel - 1];
+
+        scalF = scalarProduct(rHat, cntr);
+        scalF *= k0;
+
+        rDepthTrans = cos(scalF);    
+        efrTmp = e_f_1r[(currPatch * patchStride) + (thetaIndex * thetaStride) + phiIndex];
+        //sincos(scalF, &iDepthTrans, &rDepthTrans);
+        iDepthTrans = sin(scalF);    
+        efiTmp = e_f_1i[(currPatch * patchStride) + (thetaIndex * thetaStride) + phiIndex];
+        /*
+        */
+        rTmp.x += (efrTmp.x * rDepthTrans) - (efiTmp.x * iDepthTrans); 
+        rTmp.y += (efrTmp.y * rDepthTrans) - (efiTmp.y * iDepthTrans); 
+        rTmp.z += (efrTmp.z * rDepthTrans) - (efiTmp.z * iDepthTrans); 
+
+        iTmp.x += (efrTmp.x * iDepthTrans) + (efiTmp.x * rDepthTrans); 
+        iTmp.y += (efrTmp.y * iDepthTrans) + (efiTmp.y * rDepthTrans); 
+        iTmp.z += (efrTmp.z * iDepthTrans) + (efiTmp.z * rDepthTrans); 
+        //rTmp += cntr;
+	//iTmp = rHat;
+    }
+
+    tempr[(outPatchIndex * patchStride) + (thetaIndex * thetaStride) + phiIndex] = rTmp;
+    tempi[(outPatchIndex * patchStride) + (thetaIndex * thetaStride) + phiIndex] = iTmp;
+}
+
+
+__global__ void agregation_seg_2_kernel(real3 *tempr_in, 
+                                 real3 *tempi_in,
+                                 real3 *tempr_out,
+                                 real3 *tempi_out,
+				 int totalPatches, 
+			 	 int plp, int plt,
+				 int packFactor,
+				 int packed)
+{
+    //int totalPatches(ipe - ipb + 1);
+    int patchStride(plt * plp);
+    //int thetaStride(plp);
+    int patchOffset(blockIdx.y * blockDim.y);
+    int angleOffset(((blockIdx.z * MIN_GRID_DIM_LEN) + blockIdx.x) * blockDim.x * ((1 - packed) + packFactor)) ;
+   
+    //if( (blockIdx.x > 0) /*|| (blockIdx.y != 0)*/ ) {
+    //	return;
+    //}
+ 
+    int patchIndex(threadIdx.y % totalPatches);
+    int angleIndex((blockDim.x * (threadIdx.y / totalPatches))+ threadIdx.x);
+    //int phiOffset(angleIndex % plp);
+    //int thetaOffset(angleIndex / plp);
+
+    //if( ((angleOffset + angleIndex) / plp)  >= plt ) {
+    //    return;
+    //}
+
+    __shared__ real3 efTile[TILE_SIZE_Y][TILE_SIZE_X + 1];
+
+    int tileWriteX(/*threadIdx.x*/((1 - packed) * angleIndex) + (packed * (angleIndex / packFactor)));
+    int tileWriteY(/*threadIdx.y*/(patchIndex % blockDim.y) + (packed * ((angleIndex % packFactor) * totalPatches)));
+    real3 temprOut, tempiOut, tempIn;
+
+    //tempIn.x = patchOffset + patchIndex;
+    //tempIn.y = (angleOffset + angleIndex) % plp;
+    //tempIn.z = (angleOffset + angleIndex) / plp;
+
+    tempIn = tempr_in[((patchOffset + patchIndex) * patchStride) + (angleOffset + angleIndex)];
+    efTile[tileWriteY][tileWriteX] = tempIn;
+    __syncthreads();
+    temprOut = efTile[threadIdx.x][threadIdx.y];
+    __syncthreads();
+    
+    //tempIn.x = (threadIdx.y * blockDim.y) + threadIdx.x;
+    //tempIn.y = blockIdx.x;
+    //tempIn.z = blockIdx.y;
+
+    int dstIndex(((angleOffset + (threadIdx.y * ((1 - packed) + packFactor))/*angleIndex*/ + (threadIdx.x / totalPatches)) * totalPatches) + 
+                 patchOffset + (threadIdx.x % totalPatches)/*patchIndex*/  /*(threadIdx.y * blockDim.x) + threadIdx.x*/);
+     
+    tempIn = tempi_in[((patchOffset + patchIndex) * patchStride) + (angleOffset + angleIndex)];
+    efTile[tileWriteY][tileWriteX] = tempIn;
+    __syncthreads();
+    tempiOut = efTile[threadIdx.x][threadIdx.y];
+
+    if( dstIndex > ((plt * plp * totalPatches) - 1) ) {
+        return;
+    }
+
+    //temprOut.x = patchOffset + patchIndex;
+    //temprOut.y = (angleOffset + angleIndex) % plp;
+    //temprOut.z = (angleOffset + angleIndex) / plp;
+
+    tempr_out[dstIndex] = temprOut;
+
+    //tempiOut.x = (threadIdx.y * blockDim.y) + threadIdx.x;
+    //tempiOut.y = blockIdx.x;
+    //tempiOut.z = blockIdx.y;
+    
+    tempi_out[dstIndex] = tempiOut;
+}
+
+
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 // TBD: 
@@ -330,6 +640,80 @@ void add_prof_marker_(int *ordinal)
     s << "user-inserted marker, index: " << *ordinal << std::endl;
     nvtxRangePushA(s.str().c_str());
     nvtxRangePop();
+}
+
+void fnlvl_integration_(real **d_C_grid_rhat1,
+                        real **d_uc,
+                        real **d_real_integrand_prep_J_ip,
+                        real **d_imag_integrand_prep_J_ip,
+                        real **d_rprime_iwi1,
+                        real **d_M12_surf_sph_obs,
+                        real **d_M12_sph_obs_obs,
+                        real **d_i_wi,
+                        long long *ipb, long long *ipe,
+                        long long *plp, long long *plt,
+                        long long *nWi,
+                        real *k0)
+{
+    long long patches(0), elements(0), blocks;
+    dim3 threadsPerBlock, blocksPerGrid;
+
+#ifdef SINGLE_PRECISION_INTERP
+    std::cout << "-------- ATTENTION! RUNNING IN SINGLE PRECISION MODE! --------" << std::endl;
+#endif
+
+    patches = (*ipe) - (*ipb) + 1;
+
+    elements = patches * (*plp) * (*plt);
+
+    threadsPerBlock = 256;
+
+    blocks = elements + (threadsPerBlock.x - 1);
+    blocksPerGrid.x = min((int) blocks / threadsPerBlock.x, 50000);
+    blocksPerGrid.y = (((blocks / threadsPerBlock.x) + 49999) / 50000);
+    /*
+    std::cout << "launching phase4 seg1 with " << patches << " patches, " << *plpl << " phi-indices, " << 
+	*pltl <<" theta indices" << std::endl <<
+	"total of " << elements << " elements in " << elements * 3 * sizeof(real) << " bytes" << std::endl << 
+	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
+    */
+    std::cout << "launching phase4 seg1 with " << patches << " patches, " << *plp << " phi-indices, " << 
+	*plt << " theta indices " << std::endl;
+    std::cout << "block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " X " << blocksPerGrid.y<< " blocks" << std::endl;
+
+    std::cout <<  " d_C_grid_rhat1: " << *d_C_grid_rhat1 << std::endl;
+    std::cout <<  " d_uc: " << *d_uc << std::endl;
+    std::cout <<  " d_real_integrand_prep_J_ip: " << *d_real_integrand_prep_J_ip << std::endl;
+    std::cout <<  " d_imag_integrand_prep_J_ip: " << *d_imag_integrand_prep_J_ip << std::endl;
+    std::cout <<  " d_rprime_iwi1: " << *d_rprime_iwi1 << std::endl;
+    std::cout <<  " d_M12_surf_sph_obs: " << *d_M12_surf_sph_obs << std::endl;
+    std::cout <<  " d_i_wi: " << *d_i_wi << std::endl;
+    std::cout <<  " ipb: " << *ipb << std::endl;
+    std::cout <<  " ipe: " << *ipe << std::endl;
+    std::cout <<  " plp: " << *plp << std::endl;
+    std::cout <<  " plt: " << *plt << std::endl;
+    std::cout <<  " nWi: " << *nWi << std::endl;
+    std::cout <<  " k0: " << *k0 << std::endl;
+
+    integration_seg_1_kernel<<<blocksPerGrid, threadsPerBlock>>> ((real3 *) *d_C_grid_rhat1, 
+         (real3 *) *d_real_integrand_prep_J_ip, 
+         (real3 *) *d_imag_integrand_prep_J_ip, 
+         (real3 *) *d_rprime_iwi1, 
+         (cmplx3 *) *d_uc, 
+         *d_M12_surf_sph_obs, 
+         *d_M12_sph_obs_obs,
+         *d_i_wi,
+         *ipb, *ipe, 
+         *plp, *plt, 
+         *nWi,
+         *k0);
+
+    long long devRc = cudaGetLastError();
+    //if(devRc) {
+	printf("seg 1 kernel launch returned %s\n", cudaGetErrorString(cudaGetLastError()));
+    //}
+  /**/
+    cudaDeviceSynchronize();    
 }
 
 void iterative_4_phase_host_(int *p, int *p1, real *cc, int *ipb, int *ipe, int *plpl, int *pltl, 
@@ -610,7 +994,7 @@ void iterative_4_phase_host_rt_(int *p, int *p1, real *cc, int *ipb, int *ipe, i
     
     blocksPerGrid.y = (((*plplm1/* + 4*/) * (*pltlm1)) + TILE_SIZE - 1) / TILE_SIZE;
     
-    int totalThreads = blocksPerGrid.y * blocksPerGrid.x;// * threadsPerBlock.x * threadsPerBlock.y;
+    //int totalThreads = blocksPerGrid.y * blocksPerGrid.x;// * threadsPerBlock.x * threadsPerBlock.y;
     int packFactor = max(TILE_SIZE / patches, 1);
     
     blocksPerGrid.y = (blocksPerGrid.y + packFactor - 1) / packFactor;
@@ -631,6 +1015,132 @@ void iterative_4_phase_host_rt_(int *p, int *p1, real *cc, int *ipb, int *ipe, i
 
     printf("kernel launch returned %s\n", cudaGetErrorString(cudaGetLastError()));
     cudaDeviceSynchronize();    
+}
+
+void agregation_(real **d_e_f_1r,
+                 real **d_e_f_1i,
+                 real **d_cent_patch_ccar1,
+                 real **d_I_grid_rhat_ip1,
+                 real **d_tempr,
+                 real **d_tempi,
+#if 1
+                 real **d_tempr_out,
+                 real **d_tempi_out,
+#endif
+                 long long *ipb, long long *ipe,
+                 long long *plp, long long *plt,
+                 long long *plp0, long long *plt0,
+                 long long *iColt_in, long long *currLevel,
+                 long long *nLevels,
+                 real *k0)
+{
+    long long patches(0), elements(0), blocks(0), iColt(0);
+    dim3 threadsPerBlock, blocksPerGrid;
+
+#ifdef SINGLE_PRECISION_INTERP
+    std::cout << "-------- ATTENTION! RUNNING IN SINGLE PRECISION MODE! --------" << std::endl;
+#endif
+
+    iColt = *iColt_in - 1;
+
+    patches = ((*ipe) - (*ipb) + 1) / 4;
+
+    elements = patches * (*plp) * (*plt);
+
+    threadsPerBlock = 256;
+
+    blocks = elements + (threadsPerBlock.x - 1);
+    blocksPerGrid.x = min((int) blocks / threadsPerBlock.x, MIN_GRID_DIM_LEN);
+    blocksPerGrid.y = (((blocks / threadsPerBlock.x) + MIN_GRID_DIM_LEN - 1) / MIN_GRID_DIM_LEN);
+
+    std::cout << "launching phase5 seg1 with " << patches << " patches, " << *plp << " phi-indices, " << 
+	*plt << " theta indices " << std::endl;
+    std::cout << "block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " X " << blocksPerGrid.y<< " blocks" << std::endl;
+
+    std::cout <<  " d_e_f_1r: " << *d_e_f_1r << std::endl;
+    std::cout <<  " d_e_f_1i: " << *d_e_f_1i << std::endl;
+    std::cout <<  " d_cent_patch_ccar1: " << *d_cent_patch_ccar1 << std::endl;
+    std::cout <<  " d_I_grid_rhat_ip1: " << *d_I_grid_rhat_ip1 << std::endl;
+    std::cout <<  " d_tempr: " << *d_tempr << std::endl;
+    std::cout <<  " d_tempi: " << *d_tempi << std::endl;
+    std::cout <<  " ipb: " << *ipb << std::endl;
+    std::cout <<  " ipe: " << *ipe << std::endl;
+    std::cout <<  " plp: " << *plp << std::endl;
+    std::cout <<  " plt: " << *plt << std::endl;
+    std::cout <<  " plp0: " << *plp0 << std::endl;
+    std::cout <<  " plt0: " << *plt0 << std::endl;
+    std::cout <<  " iColt: " << iColt << std::endl;
+    std::cout <<  " currLevel: " << *currLevel << std::endl;
+    std::cout <<  " nLevels: " << *nLevels << std::endl;
+    std::cout << std::setprecision(std::numeric_limits<double>::digits10 + 1)<<  " k0: " << *k0 << std::endl;
+
+    agregation_seg_1_kernel<<<blocksPerGrid, threadsPerBlock>>> ((real3 *) *d_e_f_1r, 
+         (real3 *) *d_e_f_1i, 
+         (real3 *) *d_cent_patch_ccar1, 
+         (real3 *) *d_I_grid_rhat_ip1, 
+         (real3 *) *d_tempr, 
+         (real3 *) *d_tempi, 
+         *ipb, *ipe, 
+         *plp, *plt,
+         *plp0, *plt0,
+         iColt,
+         *currLevel, 
+         *nLevels,
+         *k0);
+
+    long long devRc = cudaGetLastError();
+    //if(devRc) {
+	printf("seg 1 kernel launch returned %s\n", cudaGetErrorString(cudaGetLastError()));
+    //}
+  /**/
+    cudaDeviceSynchronize();    
+#if 1
+    if( patches < 4 ) {
+        return;
+    }
+
+    long long packFactor(TILE_SIZE_Y / patches);
+    long long packed((packFactor * patches) / TILE_SIZE_Y);
+
+    threadsPerBlock.x = TILE_SIZE_X;
+    threadsPerBlock.y = TILE_SIZE_Y;
+    blocksPerGrid.y = (patches + TILE_SIZE_Y - 1) / TILE_SIZE_Y;
+
+    blocks = ((*plp * *plt) + TILE_SIZE_Y - 1);
+    blocksPerGrid.x = min(((int) blocks / TILE_SIZE_X), MIN_GRID_DIM_LEN);
+    blocksPerGrid.z = ((blocks / TILE_SIZE_X) + MIN_GRID_DIM_LEN - 1) / MIN_GRID_DIM_LEN;
+
+    std::cout << "launching phase5 seg2 with " << patches << " patches, " << *plp << " phi-indices, " <<
+        *plt << " theta indices " << std::endl;
+    std::cout << "block size: " << threadsPerBlock.x << " X " << ", " << blocksPerGrid.x << " X " << blocksPerGrid.y << " X " << blocksPerGrid.z << " blocks" << std::endl;
+
+    std::cout <<  " d_tempr: " << *d_tempr << std::endl;
+    std::cout <<  " d_tempi: " << *d_tempi << std::endl;
+    std::cout <<  " d_tempr_out: " << *d_tempr_out << std::endl;
+    std::cout <<  " d_tempi_out: " << *d_tempi_out << std::endl;
+    std::cout <<  " totalPatches: " << patches << std::endl;
+    std::cout <<  " plp: " << *plp << std::endl;
+    std::cout <<  " plt: " << *plt << std::endl;
+    std::cout <<  " packFactor: " << packFactor << std::endl;
+    std::cout <<  " packed: " << packed << std::endl;
+    
+    agregation_seg_2_kernel<<<blocksPerGrid, threadsPerBlock>>> ((real3 *) *d_tempr,
+         (real3 *) *d_tempi,
+         (real3 *) *d_tempr_out,
+         (real3 *) *d_tempi_out,
+         patches,
+         *plp, *plt,
+         packFactor, packed);
+
+    devRc = cudaGetLastError();
+    //if(devRc) {
+	printf("seg 2 kernel launch returned %s\n", cudaGetErrorString(cudaGetLastError()));
+    //}
+    
+  /**/
+    cudaDeviceSynchronize();    
+
+#endif    
 }
 
 }
