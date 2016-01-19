@@ -275,6 +275,7 @@ __global__ void interp_4_phase_seg_1_kernel(real3 *temp, real3* e_f,
     }
     ////////////////// calculate and write odd-theta output field:
     absoluteIndex = (outputThetaIndex * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex;
+
     e_f[absoluteIndex] = inputField[zeroIndex];
     
     // point at even-theta output field point: 
@@ -287,6 +288,7 @@ __global__ void interp_4_phase_seg_1_kernel(real3 *temp, real3* e_f,
     }
     // write it:
     absoluteIndex = (outputThetaIndex * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex;
+
     e_f[absoluteIndex] = outputField;
 }
 
@@ -363,6 +365,7 @@ __global__ void interp_4_phase_seg_2_kernel(real3 *e_f_out, real3* e_f,
     }
     // write it:
     absoluteIndex = ((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex;
+
     e_f_out[absoluteIndex] = outputField;
 
     outputThetaIndex++;
@@ -379,6 +382,7 @@ __global__ void interp_4_phase_seg_2_kernel(real3 *e_f_out, real3* e_f,
     }
     // write it:
     absoluteIndex = ((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex;
+
     e_f_out[absoluteIndex] = outputField;
 }
 
@@ -906,8 +910,8 @@ void iterative_4_phase_host_(int *p, int *p1, real *cc, int *ipb, int *ipe, int 
 // d_e_f_l: device memory for intermediate results, must be pre-allocated to the same size as E_F_1r in driver.
 // d_temp: device memory containing input as in tempr/tempi argumets to interative_4_phase CPU version.
 
-void iterative_4_phase_host_rt_(int *p, int *p1, real *cc, int *ipb, int *ipe, int *plpl, int *pltl, 
-                       int *plplm1, int *pltlm1, real *d_e_f_l_out, real *d_e_f_l, real *d_temp, int *tile_size, int *threads_factor)
+void iterative_4_phase_host_rt_(real **d_temp, real **d_e_f_l_out, real **d_e_f_l, real *cc, long long *p, long long *p1, long long *ipb, long long *ipe, long long *plpl, long long *pltl, 
+                       long long *plplm1, long long *pltlm1, long long *tile_size, long long *threads_factor)
 {
     int patches(0), elements(0);
     dim3 threadsPerBlock, blocksPerGrid;
@@ -917,6 +921,22 @@ void iterative_4_phase_host_rt_(int *p, int *p1, real *cc, int *ipb, int *ipe, i
 #ifdef SINGLE_PRECISION_INTERP
     std::cout << "-------- ATTENTION! RUNNING IN SINGLE PRECISION MODE! --------" << std::endl;
 #endif
+
+    std::cout << 
+    "d_temp: " << *d_temp << std::endl << 
+    "d_e_f_l_out: " << *d_e_f_l_out  << std::endl << 
+    "d_e_f_l: " << *d_e_f_l << std::endl << 
+    "cc: " << cc << std::endl << 
+    "p: " << *p << std::endl << 
+    "p1: " << *p1 << std::endl << 
+    "ipb: " << *ipb << std::endl << 
+    "ipe: " <<  *ipe << std::endl << 
+    "plpl: " << *plpl << std::endl << 
+    "pltl: " <<  *pltl << std::endl << 
+    "plplm1: " <<  *plplm1 << std::endl << 
+    "pltlm1: " <<  *pltlm1 << std::endl << 
+    "tile_size: " << *tile_size << std::endl << 
+    "thread_factor: " << *threads_factor << std::endl; 
 
     for(int i = 0; i < 4; i++)
     {
@@ -942,12 +962,12 @@ void iterative_4_phase_host_rt_(int *p, int *p1, real *cc, int *ipb, int *ipe, i
     elements = patches * (*plpl) * (*pltl);
 
     if( (*threads_factor < 2) || (*threads_factor > 16) ) {
-        std::cout << "ilegal value of threads_factor. abort!" << std::endl;
+        std::cout << "ilegal value " << *threads_factor << "  of threads_factor. abort!" << std::endl;
         return;
     }
 
     if( (*tile_size != 8) && (*tile_size != 16) ) {
-        std::cout << "ilegal value of tile_size. abort!" << std::endl;
+        std::cout << "ilegal value " << *tile_size << " of tile_size. abort!" << std::endl;
         return;
     }
 
@@ -961,7 +981,7 @@ void iterative_4_phase_host_rt_(int *p, int *p1, real *cc, int *ipb, int *ipe, i
 	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
     */
     interp_4_phase_seg_1_kernel<<<blocksPerGrid, threadsPerBlock>>> 
-    	((real3 *) d_temp, (real3 *) d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
+    	((real3 *) *d_temp, (real3 *) *d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
 
     int devRc = cudaGetLastError();
     if(devRc) {
@@ -977,7 +997,7 @@ void iterative_4_phase_host_rt_(int *p, int *p1, real *cc, int *ipb, int *ipe, i
 	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
     */
     interp_4_phase_seg_2_kernel<<<blocksPerGrid, threadsPerBlock>>> 
-    	((real3 *) d_e_f_l, (real3 *) d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
+    	((real3 *) *d_e_f_l, (real3 *) *d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
 
     devRc = cudaGetLastError();
     if(devRc) {
@@ -1006,7 +1026,7 @@ void iterative_4_phase_host_rt_(int *p, int *p1, real *cc, int *ipb, int *ipe, i
 	"total threads: " << totalThreads << " packFactor: " << packFactor << std::endl;
     */
     interp_4_phase_seg_3_kernel<<<blocksPerGrid, threadsPerBlock>>> 
-    	((real3 *) d_e_f_l_out, (real3 *) d_e_f_l, patches, *plplm1, *pltlm1, packFactor);
+    	((real3 *) *d_e_f_l_out, (real3 *) *d_e_f_l, patches, *plplm1, *pltlm1, packFactor);
 
     devRc = cudaGetLastError();
     if(devRc) {
