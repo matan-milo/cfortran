@@ -246,7 +246,12 @@ print *, k0(1)
 
 1010 FORMAT (Z16)
 
-call agregation(d_e_f_1r, d_e_f_1i, d_cen_pat_ccar_ip1, d_I_grid_rhat1, d_tempr, d_tempi, d_tempr_out, d_tempi_out, ipb(1), ipe(1), plp(1), plt(1), plp(2), plt(2), iColt(1), currL, nLevels(1), k0(1))
+if( (ipe(1) - ipb(1) + 1).gt.4) then
+    call agregation(d_e_f_1r, d_e_f_1i, d_cen_pat_ccar_ip1, d_I_grid_rhat1, d_tempr, d_tempi, d_tempr_out, d_tempi_out, ipb(1), ipe(1), plp(1), plt(1), plp(2), plt(2), iColt(1), currL, nLevels(1), k0(1))
+else
+    print *, "!!!!!!!! LAST LEVEL - transpose is skipped !!!!!!!!!!"
+    call agregation(d_e_f_1r, d_e_f_1i, d_cen_pat_ccar_ip1, d_I_grid_rhat1, d_tempr_out, d_tempi_out, d_tempr_out, d_tempi_out, ipb(1), ipe(1), plp(1), plt(1), plp(2), plt(2), iColt(1), currL, nLevels(1), k0(1))
+end if
 
 path = './data/tempr'//char(48 + currL)//'_gpu.arr'//char(0)
 print *, 'GetDeviceArray() called for dst: ', loc(tempr)
@@ -307,15 +312,15 @@ call LoadArray(tempi_out_ref, dims, size(dims), path)
 tol = 0.000001
 call SetTolerance(tol)
 
-rc = CmpArray(tempr_ref, tempr, shape(tempr_ref), shape(tempr), size(shape(tempr_ref)), size(shape(tempr)))
-diff_count = GetDiffCount()
-first_diff = GetFirstDiff()
-print *, 'CmpArray returned: ', rc, ' diff count: ', diff_count, 'first diff: ', first_diff
+!rc = CmpArray(tempr_ref, tempr, shape(tempr_ref), shape(tempr), size(shape(tempr_ref)), size(shape(tempr)))
+!diff_count = GetDiffCount()
+!first_diff = GetFirstDiff()
+!print *, 'CmpArray returned: ', rc, ' diff count: ', diff_count, 'first diff: ', first_diff
 
-rc = CmpArray(tempi_ref, tempi, shape(tempi_ref), shape(tempi), size(shape(tempi_ref)), size(shape(tempi)))
-diff_count = GetDiffCount()
-first_diff = GetFirstDiff()
-print *, 'CmpArray returned: ', rc, ' diff count: ', diff_count, 'first diff: ', first_diff
+!rc = CmpArray(tempi_ref, tempi, shape(tempi_ref), shape(tempi), size(shape(tempi_ref)), size(shape(tempi)))
+!diff_count = GetDiffCount()
+!first_diff = GetFirstDiff()
+!print *, 'CmpArray returned: ', rc, ' diff count: ', diff_count, 'first diff: ', first_diff
 
 
 rc = CmpArray(tempr_out_ref, tempr_out, shape(tempr_out_ref), shape(tempr_out), size(shape(tempr_out_ref)), size(shape(tempr_out)))

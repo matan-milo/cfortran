@@ -1,0 +1,5 @@
+rm -f *.exe *.o *.so
+
+cd ./src
+rm -f *.o *.mod
+
