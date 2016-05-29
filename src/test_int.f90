@@ -1,12 +1,13 @@
 program testLib
 
 use UnitTestUtilsDecl
-
+use mvect3
+use constantes
 IMPLICIT NONE
 
 real*8, dimension(:,:,:,:), allocatable :: NxN
 real*8, dimension(:,:,:,:), allocatable :: dst
-integer :: flatSize, i, j, k, elementSize
+integer :: flatSize, i, k, elementSize
 
 real*8,dimension(:,:,:), allocatable  :: C_grid_rhat1
 real*8,dimension(:,:,:),allocatable :: real_integrand_prep_J_ip  !,integrand_prep_M
@@ -38,6 +39,10 @@ integer :: CmpArray
 real*8 :: tol
 
 !call SetTextMode(1)
+
+type (vect3), dimension(100,100,100) :: I_grid_rhat
+
+I_grid_rhat = vect3(0, 1, 0)
 
 path = '../mlpo_gpu/data/C_grid_rhat15.arr'//char(0)
 call QueryArray(elementSize, dims, path)

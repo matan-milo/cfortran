@@ -347,6 +347,15 @@ __global__ void interp_4_phase_seg_1_kernel(real3 *temp, real3* e_f,
     ////////////////// calculate and write odd-theta output field:
     absoluteIndex = (outputThetaIndex * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex;
 
+	if( outputThetaIndex >= plTNext ) {
+		return;
+	}
+
+	//if( absoluteIndex >= (plTNext * plPNext * totalPatches) ) {
+	//	printf("<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<< seg 1 (%d, %d), (%d, %d) : (%d, %d, %d) : %x >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>\n", 
+	//		blockIdx.x, blockIdx.y, threadIdx.x, threadIdx.y, outputThetaIndex, outputPhiIndex, patchIndex, absoluteIndex);
+	//} 
+
     e_f[absoluteIndex] = inputField[zeroIndex];
     
     // point at even-theta output field point: 
@@ -359,6 +368,15 @@ __global__ void interp_4_phase_seg_1_kernel(real3 *temp, real3* e_f,
     }
     // write it:
     absoluteIndex = (outputThetaIndex * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex;
+
+	if( outputThetaIndex >= plTNext ) {
+		return;
+	}
+
+	//if( absoluteIndex >= (plTNext * plPNext * totalPatches) ) {
+	//	printf("<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<< seg 1 (%d, %d), (%d, %d) : (%d, %d, %d) : %x  >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>\n", 
+	//		blockIdx.x, blockIdx.y, threadIdx.x, threadIdx.y, outputThetaIndex, outputPhiIndex, patchIndex, absoluteIndex);
+	//} 
 
     e_f[absoluteIndex] = outputField;
 }
@@ -437,6 +455,15 @@ __global__ void interp_4_phase_seg_2_kernel(real3 *e_f_out, real3* e_f,
     // write it:
     absoluteIndex = ((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex;
 
+	if( outputThetaIndex >= plTNext ) {
+		return;
+	}
+
+	//if( absoluteIndex >= (plTNext * plPNext * totalPatches) ) {
+	//	printf("<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<< seg 2 (%d, %d), (%d, %d) : (%d, %d, %d) : %x >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>\n", 
+	//		blockIdx.x, blockIdx.y, threadIdx.x, threadIdx.y, outputThetaIndex, outputPhiIndex, patchIndex, absoluteIndex);
+	//} 
+
     e_f_out[absoluteIndex] = outputField;
 
     outputThetaIndex++;
@@ -453,6 +480,15 @@ __global__ void interp_4_phase_seg_2_kernel(real3 *e_f_out, real3* e_f,
     }
     // write it:
     absoluteIndex = ((outputThetaIndex) * outputThetaStride) + (outputPhiIndex * outputPhiStride) + patchIndex;
+
+	if( outputThetaIndex >= plTNext ) {
+		return;
+	}
+
+	//if( absoluteIndex >= (plTNext * plPNext * totalPatches) ) {
+	//	printf("<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<< seg 2 (%d, %d), (%d, %d) : (%d, %d, %d) : %x >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>\n", 
+	//		blockIdx.x, blockIdx.y, threadIdx.x, threadIdx.y, outputThetaIndex, outputPhiIndex, patchIndex, absoluteIndex);
+	//} 
 
     e_f_out[absoluteIndex] = outputField;
 }
@@ -708,13 +744,47 @@ __global__ void agregation_seg_2_kernel(real3 *tempr_in,
 extern "C" 
 {
 
-void add_prof_marker_(int *ordinal)
+const uint32_t colors[] = { 0x0000ff00, 0x000000ff, 0x00ffff00, 0x00ff00ff, 0x0000ffff, 0x00ff0000, 0x00ffffff };
+const int num_colors = sizeof(colors)/sizeof(uint32_t);
+
+#define PUSH_RANGE(name,cid) { \
+    int color_id = cid; \
+    color_id = color_id%num_colors;\
+    nvtxEventAttributes_t eventAttrib = {0}; \
+    eventAttrib.version = NVTX_VERSION; \
+    eventAttrib.size = NVTX_EVENT_ATTRIB_STRUCT_SIZE; \
+    eventAttrib.colorType = NVTX_COLOR_ARGB; \
+    eventAttrib.color = colors[color_id]; \
+    eventAttrib.messageType = NVTX_MESSAGE_TYPE_ASCII; \
+    eventAttrib.message.ascii = name; \
+    nvtxRangePushEx(&eventAttrib); \
+}
+
+#define POP_RANGE nvtxRangePop();
+
+
+void add_prof_marker_(long long *ordinal)
 {
     std::stringstream s;
   
-    s << "user-inserted marker, index: " << *ordinal << std::endl;
+    s << *ordinal;
     nvtxRangePushA(s.str().c_str());
     nvtxRangePop();
+}
+
+void begin_prof_range_(long long *ordinal)
+{
+    std::stringstream s;
+ 
+    //cudaSetDevice(0);
+ 
+    s << "" << *ordinal;
+    PUSH_RANGE(s.str().c_str(), 3);
+}
+
+void end_prof_range_(long long *ordinal)
+{
+    POP_RANGE;
 }
 
 void fnlvl_integration_(real **d_C_grid_rhat1,
@@ -752,7 +822,7 @@ void fnlvl_integration_(real **d_C_grid_rhat1,
 	"total of " << elements << " elements in " << elements * 3 * sizeof(real) << " bytes" << std::endl << 
 	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl;
     */
-    std::cout << "launching phase4 seg1 with " << patches << " patches, " << *plp << " phi-indices, " << 
+    std::cout << "launching integration seg1 with " << patches << " patches, " << *plp << " phi-indices, " << 
 	*plt << " theta indices " << std::endl;
     std::cout << "block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " X " << blocksPerGrid.y<< " blocks" << std::endl;
 
@@ -1124,7 +1194,7 @@ void iterative_4_phase_host_rt_(real **d_temp, real **d_e_f_l_out, real **d_e_f_
     interp_4_phase_seg_1_kernel<<<blocksPerGrid, threadsPerBlock>>> 
     	((real3 *) *d_temp, (real3 *) *d_e_f_l, patches, *plpl, *pltl, *plplm1, *pltlm1, extraPoints, 4, 1, CC);
 
-    int devRc = cudaGetLastError();
+    cudaError_t devRc = cudaGetLastError();
     if(devRc) {
 	printf("seg 1 kernel launch returned %s\n", cudaGetErrorString(cudaGetLastError()));
     }
@@ -1159,22 +1229,28 @@ void iterative_4_phase_host_rt_(real **d_temp, real **d_e_f_l_out, real **d_e_f_
     int packFactor = max(TILE_SIZE / patches, 1);
     
     blocksPerGrid.y = (blocksPerGrid.y + packFactor - 1) / packFactor;
-    /*
+
+    blocksPerGrid.x *= (blocksPerGrid.y / (MAX_GRID_DIM_LEN - 1)) + 1;
+    blocksPerGrid.y = min((MAX_GRID_DIM_LEN - 1), blocksPerGrid.y);
+
+
     std::cout << "launching phase4 seg3 with " << patches << " patches, " << *plplm1 << " phi-indices, " << 
 	*pltlm1 <<" theta indices" << std::endl <<
 	"total of " << elements << " elements in " << elements * 3 * sizeof(real) << " bytes" << std::endl << 
-	"block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " blocks" << std::endl <<
-	"total threads: " << totalThreads << " packFactor: " << packFactor << std::endl;
+	"block size: (" << threadsPerBlock.x << ", " << threadsPerBlock.y << ") threads" << std::endl <<
+	"grid size: (" << blocksPerGrid.x << ", " << blocksPerGrid.y << ") blocks" << std::endl <<
+	"packFactor: " << packFactor << std::endl;
+    /*
     */
     interp_4_phase_seg_3_kernel<<<blocksPerGrid, threadsPerBlock>>> 
     	((real3 *) *d_e_f_l_out, (real3 *) *d_e_f_l, patches, *plplm1, *pltlm1, packFactor);
 
     devRc = cudaGetLastError();
     if(devRc) {
-	printf("seg 3 kernel launch returned %s\n", cudaGetErrorString(cudaGetLastError()));
+	printf("seg 3 kernel launch returned %s\n", cudaGetErrorString(devRc));
     }
 
-    printf("kernel launch returned %s\n", cudaGetErrorString(cudaGetLastError()));
+    printf("kernel launch returned %s\n", cudaGetErrorString(devRc));
     cudaDeviceSynchronize();    
 }
 
@@ -1249,9 +1325,9 @@ void agregation_(real **d_e_f_1r,
          *nLevels,
          *k0);
 
-    long long devRc = cudaGetLastError();
+    cudaError_t devRc = cudaGetLastError();
     //if(devRc) {
-	printf("seg 1 kernel launch returned %s\n", cudaGetErrorString(cudaGetLastError()));
+	printf("seg 1 kernel launch returned %s\n", cudaGetErrorString(devRc));
     //}
   /**/
     cudaDeviceSynchronize();    
@@ -1295,7 +1371,7 @@ void agregation_(real **d_e_f_1r,
 
     devRc = cudaGetLastError();
     //if(devRc) {
-	printf("seg 2 kernel launch returned %s\n", cudaGetErrorString(cudaGetLastError()));
+	printf("seg 2 kernel launch returned %s\n", cudaGetErrorString(devRc));
     //}
     
   /**/

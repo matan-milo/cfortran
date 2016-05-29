@@ -29,7 +29,7 @@ integer, dimension(:), allocatable :: tileSize
 real*8, dimension(:), allocatable :: CC
 
 integer*8 :: d_tempr, d_tempi, d_e_f_1r, d_e_f_1i, d_e_f_1r_out, d_e_f_1i_out
-integer, allocatable :: dims(:)
+integer, allocatable :: dims(:), dims_ref(:)
 character(len=128) :: path
 
 integer :: rc, diff_count, first_diff
@@ -171,7 +171,7 @@ call SetTextMode(textMode)
 path = '../mlpo_gpu/data/e_f_1r'//char(48 + currL)//'.arr'//char(0)
 DEALLOCATE(dims)
 call QueryArray(elementSize, dims, path)
-dims(4) = dims(4) + 2
+!dims(4) = dims(4) + 2
 ALLOCATE(e_f_1r(dims(1), dims(2), dims(3), dims(4)))
 print *, 'received host array pointer: ', loc(e_f_1r), ', ', product(shape(e_f_1r))*8, 'bytes'
 
@@ -183,7 +183,7 @@ print *, 'received device array pointer: ', d_e_f_1r
 path = '../mlpo_gpu/data/e_f_1i'//char(48 + currL)//'.arr'//char(0)
 DEALLOCATE(dims)
 call QueryArray(elementSize, dims, path)
-dims(4) = dims(4) + 2
+!dims(4) = dims(4) + 2
 ALLOCATE(e_f_1i(dims(1), dims(2), dims(3), dims(4)))
 print *, 'received host array pointer: ', loc(e_f_1i), ', ', product(shape(e_f_1i))*8, 'bytes'
 
@@ -197,7 +197,7 @@ print *, 'received device array pointer: ', d_e_f_1i
 path = '../mlpo_gpu/data/e_f_1r'//char(48 + currL)//'.arr'//char(0)
 DEALLOCATE(dims)
 call QueryArray(elementSize, dims, path)
-dims(4) = dims(4) + 2
+!dims(4) = dims(4) + 2
 ALLOCATE(e_f_1r_out(dims(1), dims(2), dims(3), dims(4)))
 print *, 'received host array pointer: ', loc(e_f_1r_out), ', ', product(shape(e_f_1r_out))*8, 'bytes'
 
@@ -209,7 +209,7 @@ print *, 'received device array pointer: ', d_e_f_1r_out
 path = '../mlpo_gpu/data/e_f_1i'//char(48 + currL)//'.arr'//char(0)
 DEALLOCATE(dims)
 call QueryArray(elementSize, dims, path)
-dims(4) = dims(4) + 2
+!dims(4) = dims(4) + 2
 ALLOCATE(e_f_1i_out(dims(1), dims(2), dims(3), dims(4)))
 print *, 'received host array pointer: ', loc(e_f_1i_out), ', ', product(shape(e_f_1i_out))*8, 'bytes'
 
@@ -309,13 +309,18 @@ call SetTolerance(tol)
 !first_diff = GetFirstDiff()
 !print *, 'CmpArray returned: ', rc, ' diff count: ', diff_count, 'first diff: ', first_diff
 
+dims = shape(e_f_1r_out)
+dims(4) = dims(4) - 2
 
-rc = CmpArray(e_f_1r_out_ref, e_f_1r_out, shape(e_f_1r_out_ref), shape(e_f_1r_out), size(shape(e_f_1r_out_ref)), size(shape(e_f_1r_out)))
+dims_ref = shape(e_f_1r_out_ref)
+dims_ref(4) = dims_ref(4) - 2
+
+rc = CmpArray(e_f_1r_out_ref, e_f_1r_out, dims_ref, dims, size(dims_ref), size(dims))
 diff_count = GetDiffCount()
 first_diff = GetFirstDiff()
 print *, 'CmpArray returned: ', rc, ' diff count: ', diff_count, 'first diff: ', first_diff
 
-rc = CmpArray(e_f_1i_out_ref, e_f_1i_out, shape(e_f_1i_out_ref), shape(e_f_1i_out), size(shape(e_f_1i_out_ref)), size(shape(e_f_1i_out)))
+rc = CmpArray(e_f_1i_out_ref, e_f_1i_out, dims_ref, dims, size(dims_ref), size(dims))
 diff_count = GetDiffCount()
 first_diff = GetFirstDiff()
 print *, 'CmpArray returned: ', rc, ' diff count: ', diff_count, 'first diff: ', first_diff
