@@ -272,7 +272,7 @@ __global__ void prep_seg_1_kernel(
     d_I_grid_rhat_ip1[dstIndex] = outGrid;
 
     //if((i >= 45) && (i < 55)) {
-    //    printf("kernal %d writing value (%f, %f, %f) to dstIndex: %d\n", i, outGrid.x, outGrid.y, outGrid.z, dstIndex);
+    //    printf("kernal %d writing value (%f, %f, %f) to dstIndex: %d (%d, %d, %d)\n", i, outGrid.x, outGrid.y, outGrid.z, dstIndex, iColt, thetaIndex, phiIndex);
     //}
 }
 
@@ -1095,7 +1095,7 @@ void iterative_0_phase_(vect3 **d_cen_pat_ccar,
     prep_seg_1_kernel<<<blocksPerGrid, threadsPerBlock>>> ( 
          (vect3 *) *d_C_grid_rhat, 
          (real3 *) *d_I_grid_rhat_ip1, 
-         plp[5], plt[5],
+         plp[*nLevels], plt[*nLevels],
          plp[0], plt[0],
          iColt,
          *nLevels);
@@ -1107,7 +1107,7 @@ void iterative_0_phase_(vect3 **d_cen_pat_ccar,
     //}
     cudaDeviceSynchronize();
 
-    for(long long level = 0; level < *nLevels; level++) {
+    for(long long level = (*nLevels - 1); level >= 0; level--) {
         iColt = iColt ^ 1;
         dPhi = *ang_phi / (plp[level] - 1 - (2 * (*nPoints)));
         dTheta = *ang_theta / (plt[level] - 1 - (2 * (*nPoints))); 
