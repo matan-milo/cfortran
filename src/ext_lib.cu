@@ -383,6 +383,95 @@ __global__ void prep_seg_3_kernel(
     //}
 }
 
+__global__ void prep_seg_4_kernel(cmplx3 *temp_in, 
+                                 real3 *tempr_out,
+                                 real3 *tempi_out,
+				 int totalPatches, 
+			 	 int plp, int plt, int iCol)
+{
+    //int totalPatches(ipe - ipb + 1);
+    int patchStride(plt * plp * 2);
+    int phiStride(plt * 2);
+    int thetaStride(2); //due to iCol dimension
+    
+    int patchPhiOffset(((blockIdx.z * MAX_GRID_DIM_LEN) + blockIdx.y) * blockDim.y);
+    int thetaOffset(blockIdx.x * blockDim.x) ;
+   
+    int patchPhiIndex(patchPhiOffset + threadIdx.y);
+    int thetaIndex(thetaOffset + threadIdx.x);
+    
+    int patchIndex(patchPhiIndex % totalPatches);
+    int phiIndex(patchPhiIndex / totalPatches);
+    //int phiOffset(angleIndex % plp);
+    //int thetaOffset(angleIndex / plp);
+
+    //if( ((angleOffset + angleIndex) / plp)  >= plt ) {
+    //    return;
+    //}
+
+    __shared__ real3 temprTile[TILE_SIZE_Y][TILE_SIZE_X + 1];
+    __shared__ real3 tempiTile[TILE_SIZE_Y][TILE_SIZE_X + 1];
+
+    int tileWriteX(threadIdx.x);
+    int tileWriteY(threadIdx.y);
+    cmplx3 tempIn;
+    real3 temprOut, tempiOut;
+
+    //tempIn.x = patchOffset + patchIndex;
+    //tempIn.y = (angleOffset + angleIndex) % plp;
+    //tempIn.z = (angleOffset + angleIndex) / plp;
+
+    tempIn = temp_in[(patchIndex * patchStride) + (phiIndex * phiStride) + (thetaIndex * thetaStride) + iCol];
+    
+    temprTile[tileWriteY][tileWriteX].x = tempIn.x.x;
+    temprTile[tileWriteY][tileWriteX].y = tempIn.y.x;
+    temprTile[tileWriteY][tileWriteX].z = tempIn.z.x;
+
+    tempiTile[tileWriteY][tileWriteX].x = tempIn.x.y;
+    tempiTile[tileWriteY][tileWriteX].y = tempIn.y.y;
+    tempiTile[tileWriteY][tileWriteX].z = tempIn.z.y;
+    
+    __syncthreads();
+    
+    temprOut = temprTile[threadIdx.x][threadIdx.y];
+    tempiOut = tempiTile[threadIdx.x][threadIdx.y];
+    __syncthreads();
+
+    //tempiOut.x = patchIndex;
+    //tempiOut.y = phiIndex;
+    //tempiOut.z = thetaIndex;
+    
+    //tempiOut.x = (threadIdx.y * blockDim.y) + threadIdx.x;
+    //tempiOut.y = blockIdx.x;
+    //tempiOut.z = blockIdx.y;
+
+    thetaStride = plp * totalPatches;
+    phiStride = totalPatches;
+   
+    patchPhiIndex = patchPhiOffset + threadIdx.x;
+    thetaIndex = thetaOffset + threadIdx.y;    
+    patchIndex = patchPhiIndex % totalPatches;
+    phiIndex = patchPhiIndex / totalPatches;
+
+    int dstIndex((thetaIndex * thetaStride) + (phiIndex * phiStride) + patchIndex);
+    
+    if( dstIndex > ((plt * plp * totalPatches) - 1) ) {
+        return;
+    }
+
+    //temprOut.x = patchIndex;
+    //temprOut.y = phiIndex;
+    //temprOut.z = thetaIndex;
+
+    tempr_out[dstIndex] = temprOut;
+
+    //tempiOut.x = (threadIdx.y * blockDim.y) + threadIdx.x;
+    //tempiOut.y = blockIdx.x;
+    //tempiOut.z = blockIdx.y;
+    
+    tempi_out[dstIndex] = tempiOut;
+}
+
 
 
 
@@ -1030,7 +1119,7 @@ void fnlvl_integration_(real **d_C_grid_rhat1,
 }
 
 
-void iterative_0_phase_(vect3 **d_cen_pat_ccar,
+void iterative_0_phase_seg_1_(vect3 **d_cen_pat_ccar,
                  vect3 **d_C_grid_rhat,
                  real **d_cen_pat_ccar1,
                  real **d_I_grid_rhat_ip1,
@@ -1173,6 +1262,62 @@ void iterative_0_phase_(vect3 **d_cen_pat_ccar,
 	printf("seg 3 kernel launch returned %s\n", cudaGetErrorString(cudaGetLastError()));
     //}
     cudaDeviceSynchronize();    
+}
+
+void iterative_0_phase_seg_2_(cmplx3 **d_Ucar,
+                 real **d_tempr,
+                 real **d_tempi,
+                 long long *plp, long long *plt,
+                 long long *ipb, long long *ipe,
+                 long long *iColt_in,
+                 long long *nLevels)
+{
+    long long patches(0), blocks(0), iColt(0);
+    dim3 threadsPerBlock, blocksPerGrid;
+
+#ifdef SINGLE_PRECISION_INTERP
+    std::cout << "-------- ATTENTION! RUNNING IN SINGLE PRECISION MODE! --------" << std::endl;
+#endif
+
+    std::cout <<  " d_Ucar: " << *d_Ucar << std::endl;
+    std::cout <<  " d_tempi: " << *d_tempr << std::endl;
+    std::cout <<  " d_tempr: " << *d_tempi << std::endl;
+    std::cout <<  " ipb: " << ipb[*nLevels] << std::endl;
+    std::cout <<  " ipe: " << ipe[*nLevels] << std::endl;
+    std::cout <<  " plp: " << plp[*nLevels] << std::endl;
+    std::cout <<  " plt: " << plt[*nLevels] << std::endl;
+    std::cout <<  " iColt: " << iColt_in[0] - 1 << std::endl;
+    std::cout <<  " nLevels: " << *nLevels << std::endl;
+
+    iColt = iColt_in[0] - 1;
+    patches = ipe[*nLevels] - ipb[*nLevels] + 1;
+    //patches = ((*ipe) - (*ipb) + 1) / 4;
+    threadsPerBlock.x = TILE_SIZE_X;
+    threadsPerBlock.y = TILE_SIZE_Y;
+    blocksPerGrid.x = (plt[*nLevels] + TILE_SIZE_Y - 1) / TILE_SIZE_Y;
+
+    blocks = ((plp[*nLevels] * patches) + TILE_SIZE_Y - 1);
+    blocksPerGrid.y = min(((int) blocks / TILE_SIZE_Y), MAX_GRID_DIM_LEN);
+    blocksPerGrid.z = ((blocks / TILE_SIZE_Y) + MAX_GRID_DIM_LEN - 1) / MAX_GRID_DIM_LEN;
+
+    std::cout << "launching phase0 seg4 with " << patches << " patches, " << plp[*nLevels] << " phi-indices, " <<
+        plt[*nLevels] << " theta indices " << std::endl;
+    std::cout << "block size: " << threadsPerBlock.x << " X " << ", " << blocksPerGrid.x << " X " << blocksPerGrid.y << " X " << blocksPerGrid.z << " blocks" << std::endl;
+
+    prep_seg_4_kernel<<<blocksPerGrid, threadsPerBlock>>> ( 
+         (cmplx3 *) *d_Ucar, 
+         (real3 *) *d_tempr, 
+         (real3 *) *d_tempi, 
+         patches,
+         plp[*nLevels], plt[*nLevels],
+         iColt);
+    
+
+    long long devRc = cudaGetLastError();
+    //if(devRc) {
+	printf("seg 4 kernel launch returned %s\n", cudaGetErrorString(cudaGetLastError()));
+    //}
+    cudaDeviceSynchronize();
 }
 
 
