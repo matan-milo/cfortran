@@ -6,8 +6,8 @@
 #include <math.h>
 #include <ctime>
 #include <limits>
-#include "/usr/local/cuda-6.5/targets/x86_64-linux/include/cuda_runtime_api.h"
-#include "/usr/local/cuda-6.5/targets/x86_64-linux/include/nvToolsExt.h"
+#include "/usr/local/cuda/targets/x86_64-linux/include/cuda_runtime_api.h"
+#include "/usr/local/cuda/targets/x86_64-linux/include/nvToolsExt.h"
 #include "../unit_test_utils/src/UnitTestUtils.h"
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -36,10 +36,12 @@
 typedef float real;
 typedef float2 real2;
 typedef float3 real3;
+#define make_real2 make_float2
 #else
 typedef double real;
 typedef double2 real2;
 typedef double3 real3;
+#define make_real2 make_double2
 #endif
 
 struct ExtraPointsData 
@@ -86,12 +88,45 @@ __device__ real3& operator <<(real3 &lhs, real rhs)
     return lhs;
 }
 
-struct cmplx3
+__device__ real2 operator *(const real2 &lhs, const real &rhs)
 {
-    real2 x;
-    real2 y;
-    real2 z;
-};
+    real2 product;
+
+    product = lhs;
+
+    product.x *= rhs;
+    product.y *= rhs;
+
+
+    return product;
+}
+
+__device__ real2 operator*(const real2 &lhs, const real2 &rhs)
+{
+    real r(0), i(0);
+
+    r = (lhs.x * rhs.x) - (rhs.y * lhs.y);
+    i = (lhs.x * rhs.y) + (lhs.y * rhs.x);
+
+    real2 product = make_real2(r, i);
+
+    return product;
+}
+
+__device__ real2& operator *=(real2 &lhs, const real2 &rhs)
+{
+    lhs = rhs * lhs;
+
+    return lhs;
+}
+
+__device__ real2& operator +=(real2 &lhs, const real2 &rhs)
+{
+    lhs.x += rhs.x;
+    lhs.y += rhs.y;
+
+    return lhs;
+}
 
 __device__ real scalarProduct(real3 &lhs, real3 &rhs)
 {
@@ -102,6 +137,75 @@ __device__ real scalarProduct(real3 &lhs, real3 &rhs)
     result += lhs.z * rhs.z;
 
     return result;
+}
+
+__device__ real scalarProduct(vect3 &lhs, vect3 &rhs)
+{
+    real result(0);
+
+    result += lhs.x * rhs.x;
+    result += lhs.y * rhs.y;
+    result += lhs.z * rhs.z;
+
+    return result;
+}
+
+struct cmplx3
+{
+    real2 x;
+    real2 y;
+    real2 z;
+
+    __device__ cmplx3& operator = (const cmplx3 &rhs)
+    {
+        x = rhs.x;
+        y = rhs.y;
+        z = rhs.z;
+
+        return *this;
+    }
+
+    __device__ cmplx3& operator *=(const real2 &rhs)
+    {
+        x *= rhs;
+        y *= rhs;
+        z *= rhs;
+
+        return *this;
+    }
+
+    __device__ cmplx3& operator +=(const real2 &rhs)
+    {
+        x += rhs;
+        y += rhs;
+        z += rhs;
+
+        return *this;
+    }
+
+    __device__ cmplx3& operator +=(const cmplx3 &rhs)
+    {
+        x += rhs.x;
+        y += rhs.y;
+        z += rhs.z;
+
+        return *this;
+    }
+};
+
+
+__device__ cmplx3 operator * (const cmplx3 &lhs, const real &rhs)
+{
+    cmplx3 l = lhs;
+
+    l.x.x *= rhs;
+    l.x.y *= rhs;
+    l.y.x *= rhs;
+    l.y.y *= rhs;
+    l.z.x *= rhs;
+    l.z.y *= rhs;
+
+    return l;
 }
 
 __global__ void integration_seg_1_kernel(real3 *C_grid_rhat1, 
@@ -121,11 +225,18 @@ __global__ void integration_seg_1_kernel(real3 *C_grid_rhat1,
     int totalPatches = ipe - ipb + 1;
 
     int patchStride(plt * plp);
-    int thetaStride(plp); 
+    //int thetaStride(plp); 
 	
-    int patchIndex(i / patchStride);
-    int thetaIndex((i / thetaStride) % plt);
-    int phiIndex(i % plp);
+    //int patchIndex(i / patchStride);
+    //int thetaIndex((i / thetaStride) % plt);
+    //int phiIndex(i % plp);
+
+    int thetaStride(totalPatches * plp);
+    int phiStride(totalPatches); 
+	
+    int thetaIndex(i / thetaStride);
+    int phiIndex((i / phiStride) % plp);
+    int patchIndex(i % totalPatches);
 
     real surf[3][3];
     real3 rTmp, iTmp, ru, iu;
@@ -137,13 +248,13 @@ __global__ void integration_seg_1_kernel(real3 *C_grid_rhat1,
     cmplx3 cmplx;
        
      // TBD: accommodate for non-zero lower-bounds as well:
-    if( patchIndex > (totalPatches - 1) ) {
-	return;
-    }
-    
-    //if( thetaIndex >= plt ) {
-    //    return;
+    //if( patchIndex > (totalPatches - 1) ) {
+    //	return;
     //}
+    
+    if( thetaIndex >= plt ) {
+        return;
+    }
 
     rTmp.x = 1;
     iTmp.x = 1;
@@ -229,18 +340,6 @@ __global__ void integration_seg_1_kernel(real3 *C_grid_rhat1,
     
     uc[thetaIndex*plp*totalPatches + phiIndex*totalPatches + patchIndex] = cmplx; 
 }
-
-
-
-
-
-
-
-
-
-
-
-
 
 __global__ void prep_seg_1_kernel(
          vect3 *d_C_grid_rhat, 
@@ -471,15 +570,6 @@ __global__ void prep_seg_4_kernel(cmplx3 *temp_in,
     
     tempi_out[dstIndex] = tempiOut;
 }
-
-
-
-
-
-
-
-
-
 
 __global__ void phase_removal_seg_1_kernel(real3 *tempr, 
                  real3 *tempi,
@@ -870,6 +960,180 @@ __global__ void interp_4_phase_seg_3_kernel(real3 *e_f_out, real3* e_f,
     //}
 }
 
+__global__ void grid_obs_kernel(vect3 *grid_obs, 
+                                int plt, int plp,
+                                real d_th, real d_phi,
+                                int np, int phi_offset)
+{
+    int i((((MIN_GRID_DIM_LEN * blockIdx.y) + blockIdx.x) * blockDim.x) + threadIdx.x);
+
+    int thetaStride(plp);
+
+    int thetaIndex((i / thetaStride));
+    int phiIndex(i % plp);
+
+    if( thetaIndex >= plt ) {
+        return;
+    }
+
+    vect3 cart;
+
+    real theta = d_th * (thetaIndex - np);
+    real phi = (d_phi * (phiIndex - np)) + phi_offset;
+
+    real r(1);
+    cart.x = r * sin(theta) * cos(phi);
+    cart.y = r * sin(theta) * sin(phi);
+    cart.z = r * cos(theta);
+    
+    grid_obs[(thetaIndex * plp) + phiIndex] = cart;
+}
+
+__global__ void translate_origin_kernel(vect3 *grid_obs,
+                                cmplx3 *field,
+                                vect3 transl_vec, 
+                                int plt, int plp,
+                                real k0)
+{
+    int i((((MIN_GRID_DIM_LEN * blockIdx.y) + blockIdx.x) * blockDim.x) + threadIdx.x);
+
+    int thetaStride(plp);
+
+    int thetaIndex((i / thetaStride));
+    int phiIndex(i % plp);
+
+    if( thetaIndex >= plt ) {
+        return;
+    }
+ 
+    real scal_real, scal_imag;
+    vect3 grid_vec = grid_obs[(thetaIndex * thetaStride) + phiIndex];
+    cmplx3 field_element = field[(thetaIndex * thetaStride) + phiIndex];
+    real scal(scalarProduct(grid_vec, transl_vec));
+    
+    scal *= k0;
+    sincos(scal, &scal_imag, &scal_real);
+    scal_imag *= -1;
+    real2 phase_shift = make_real2(scal_real, scal_imag);
+
+    //real2 elementx = field_element.x;
+    //real2 elementy = field_element.y;
+    //real2 elementz = field_element.z;
+
+    field_element *= phase_shift;
+
+    field[(thetaIndex * thetaStride) + phiIndex] = field_element;
+    //field[(thetaIndex * thetaStride) + phiIndex].y =  phase_shift;//field_element;
+    //field[(thetaIndex * thetaStride) + phiIndex].z =  phase_shift;//field_element;
+
+    if((i == 1547) || (i == 67992) ) {
+	/*
+        real2 a = make_real2(0.2385, 0.9212);
+        real2 b = make_real2(0.6211, -0.4821);
+        cmplx3 c;
+        c.x = b;
+        c.y = b;
+        c.z = b;
+        c *= a;
+ 
+
+        printf("(%f + %f) * (%f + %f) = (%f + %f)\n", a.x, a.y, b.x, b.y, c.x.x, c.x.y);
+        */
+        printf("scalar product (%3.10f, %3.10f, %3.10f) * (%3.10f, %3.10f, %3.10f) : %3.10f\n", 
+               grid_vec.x, grid_vec.y, grid_vec.z, transl_vec.x, transl_vec.y, transl_vec.z, scal/k0);
+        printf("(%3.10f + %3.10fi) * (%3.10f + %3.10fi) = (%3.10f + %3.10fi)\n", 
+               phase_shift.x, phase_shift.y, field_element.x.x, field_element.x.y, field_element.x.x, field_element.x.y);
+        printf("(%f + %fi) * (%f + %fi) = (%f + %fi)\n", 
+              phase_shift.x, phase_shift.y, field_element.y.x, field_element.y.y, field_element.y.x, field_element.y.y);
+        printf("(%f + %fi) * (%f + %fi) = (%f + %fi)\n", 
+              phase_shift.x, phase_shift.y, field_element.z.x, field_element.z.y, field_element.z.x, field_element.z.y);
+    }
+}
+
+__global__ void single_interp_01_kernel(cmplx3 *field_coarse,
+                                cmplx3 *field_mid,
+                                real *cc_theta,
+                                int *interp_theta_lut,
+                                int plp_coarse, int plt_fine,
+                                int division_factor,
+                                int p, int p1)
+{
+    int i((((MIN_GRID_DIM_LEN * blockIdx.y) + blockIdx.x) * blockDim.x) + threadIdx.x);
+    int theta_index(i / plp_coarse);
+    int phi_index(i % plp_coarse);
+
+    if( theta_index >= plt_fine ) {
+        return;
+    }
+    
+    int it(interp_theta_lut[theta_index * 3 + 0]);
+    int interp_factor(interp_theta_lut[theta_index * 3 + 1]);
+    int coarse_theta_index(interp_theta_lut[theta_index * 3 + 2]);
+    int cc_stride = division_factor - 1;//p + p1 + 1;
+
+    field_mid[(theta_index * plp_coarse) + phi_index]  = field_coarse[(coarse_theta_index * plp_coarse) + phi_index] * ((real)(1 - interp_factor));
+    
+//if( i < 100 ) {
+    //    printf("%d) it: %d, interp_factor: %d, coarse_theta_index = %d\n", i, it, interp_factor, coarse_theta_index); 
+    //}
+
+    for(int m = -p1; m <= p; m++) {
+        field_mid[(theta_index * plp_coarse) + phi_index] += 
+            field_coarse[((coarse_theta_index + m) * plp_coarse) + phi_index] * ((real) ((cc_theta[((m + p1) * cc_stride) + it - 1]))) *  ((real) interp_factor);
+    }
+}
+
+__global__ void single_interp_02_kernel(cmplx3 *field_mid,
+                                cmplx3 *field_fine,
+                                real *cc_phi,
+                                int *interp_phi_lut,
+                                int plp_coarse, int plp_fine, int plt_fine,
+                                int division_factor,
+                                int p, int p1)
+{
+    int i((((MIN_GRID_DIM_LEN * blockIdx.y) + blockIdx.x) * blockDim.x) + threadIdx.x);
+    int theta_index(i / plp_fine);
+    int phi_index(i % plp_fine);
+
+    if( theta_index >= plt_fine ) {
+        return;
+    }
+
+    int it(interp_phi_lut[phi_index * 3 + 0]);
+    int interp_factor(interp_phi_lut[phi_index * 3 + 1]);
+    int coarse_phi_index(interp_phi_lut[phi_index * 3 + 2]);
+    int cc_stride = division_factor - 1;//p + p1 + 1;
+
+    field_fine[(theta_index * plp_fine) + phi_index]  = field_mid[(theta_index * plp_coarse) + coarse_phi_index] * ((real)(1 - interp_factor));
+
+    for(int m = -p1; m <= p; m++) {
+        //field_mid[(theta_index * plp_coarse) + phi_index] += make_real2(i * interp_factor, -i * interp_factor);
+        //if(i == 2) {
+        //    for(int k = 0; k < 30; k++) {
+        //        for(int l = 0; l < 4;l++) {
+        //            printf("cc_equal_theta[%d, %d] = %f\n", k, l, cc_theta[k * 4 + l]);
+        //        }
+        //    }
+        //    printf("m: %d, cc_theta[%d] = %f\n",m ,((it - 1) * cc_stride) + m + p1, cc_theta[((it - 1) * cc_stride) + m + p1]);
+        //} 
+        /*      
+        */
+        if( i < 10 ) {
+        /*
+        printf("writing field_f[%d, %d] (%d)\n", theta_index, phi_index, (theta_index * plp_coarse) + phi_index);
+	printf("reading from field_c[%d, %d] (%d) = (%f, %f)\n", coarse_theta_index + m + p1, phi_index, 
+            ((coarse_theta_index + m + p1) * plp_coarse) + phi_index, 
+	    field_coarse[((coarse_theta_index + m + p1) * plp_coarse) + phi_index].x.x,
+            field_coarse[((coarse_theta_index + m) + p1 * plp_coarse) + phi_index].x.y);
+            printf("coefficient from cc_equal_1[%d, %d] (%d) = %f\n", (it - 1), m + p1, ((m + p1) * cc_stride) + it - 1, cc_theta[((m + p1) * cc_stride) + it - 1]);	
+        */
+        }
+        field_fine[(theta_index * plp_fine) + phi_index] += 
+            field_mid[((theta_index) * plp_coarse) + coarse_phi_index + m] * ((real) ((cc_phi[((m + p1) * cc_stride) + it - 1]))) *  ((real) interp_factor);
+    }
+}
+
+
 __global__ void agregation_seg_1_kernel(real3 *e_f_1r, 
                                  real3 *e_f_1i,
                                  real3 *cen_pat_ccar1,
@@ -1078,6 +1342,17 @@ void begin_prof_range_(long long *ordinal)
 }
 
 void end_prof_range_(long long *ordinal)
+{
+    POP_RANGE;
+}
+
+
+void begin_prof_range(const char *name)
+{
+    PUSH_RANGE(name, 3);
+}
+
+void end_prof_range(const char *name)
 {
     POP_RANGE;
 }
@@ -1769,6 +2044,189 @@ void agregation_(real **d_e_f_1r,
 
 #endif    
 }
+
+void grid_obs_gpu_(vect3 **d_grid_rhat, 
+               long long *plt, long long *plp,
+               real *d_th, real *d_phi,
+	       long long *np, long long *phi_offset)
+{
+    long long elements(0), blocks(0);
+    dim3 threadsPerBlock, blocksPerGrid;
+
+    elements = (*plp) * (*plt);
+
+    threadsPerBlock = 256;
+
+    blocks = elements + (threadsPerBlock.x - 1);
+    blocksPerGrid.x = min((int) blocks / threadsPerBlock.x, MIN_GRID_DIM_LEN);
+    blocksPerGrid.y = (((blocks / threadsPerBlock.x) + MIN_GRID_DIM_LEN - 1) / MIN_GRID_DIM_LEN);
+
+    std::cout << "launching grid_obs_kernel with " << *plp << " phi-indices, " <<
+        *plt << " theta indices " << std::endl;
+    std::cout << "block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " X " << blocksPerGrid.y<< " blocks" << std::endl;
+
+    std::cout <<  " d_grid_rhat: " << *d_grid_rhat << std::endl;
+    std::cout <<  " plp: " << *plp << std::endl;
+    std::cout <<  " plt: " << *plt << std::endl;
+    std::cout << std::setprecision(std::numeric_limits<double>::digits10 + 1) << " d_th: " << *d_th << std::endl;
+    std::cout << std::setprecision(std::numeric_limits<double>::digits10 + 1) <<" d_phi: " << *d_phi << std::endl;
+    std::cout <<  " phi_offset: " << *phi_offset << std::endl;
+    std::cout <<  " np: " << *np << std::endl;
+
+    grid_obs_kernel<<<blocksPerGrid, threadsPerBlock>>> (*d_grid_rhat, *plp, *plt, *d_th, *d_phi, *np, *phi_offset);
+
+    cudaError_t devRc = cudaGetLastError();
+    //if(devRc) {
+        printf("grid_obs kernel launch returned %s\n", cudaGetErrorString(devRc));
+    //}
+
+  /**/
+    cudaDeviceSynchronize();
+}
+
+void translate_origin_gpu_(vect3 **d_grid_rhat,
+               real3 **d_field, vect3 *transl_vec,
+               long long *plt, long long *plp, real *k0)
+{
+    long long elements(0), blocks(0);
+    dim3 threadsPerBlock, blocksPerGrid;
+    vect3 &transl(*transl_vec);
+
+    elements = (*plp) * (*plt);
+
+    threadsPerBlock = 256;
+
+    blocks = elements + (threadsPerBlock.x - 1);
+    blocksPerGrid.x = min((int) blocks / threadsPerBlock.x, MIN_GRID_DIM_LEN);
+    blocksPerGrid.y = (((blocks / threadsPerBlock.x) + MIN_GRID_DIM_LEN - 1) / MIN_GRID_DIM_LEN);
+
+    std::cout << "launching translate_origin_kernel with " << *plp << " phi-indices, " <<
+        *plt << " theta indices " << std::endl;
+    std::cout << "block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " X " << blocksPerGrid.y<< " blocks" << std::endl;
+
+    std::cout <<  " d_grid_rhat: " << *d_grid_rhat << std::endl;
+    std::cout <<  " d_field: " << *d_field << std::endl;
+    std::cout <<  " transl_vect: " << "(" << transl.x << ", " << transl.y << ", " << transl.z << ")" << std::endl;
+    std::cout <<  " plp: " << *plp << std::endl;
+    std::cout <<  " plt: " << *plt << std::endl;
+    std::cout <<  " k0: " << *k0 << std::endl;
+
+    translate_origin_kernel<<<blocksPerGrid, threadsPerBlock>>> (*d_grid_rhat, (cmplx3 *) *d_field, *transl_vec, *plt, *plp, *k0);
+
+    cudaError_t devRc = cudaGetLastError();
+    //if(devRc) {
+        printf("translate_origin kernel launch returned %s\n", cudaGetErrorString(devRc));
+    //}
+
+  /**/
+    cudaDeviceSynchronize();
+}
+
+void single_interp_gpu_(real **d_field_coarse, 
+                        long long *plp_coarse, long long *plt_coarse, 
+                        long long *subdiv_phi, long long *subdiv_theta,  
+                        long long *plp_fine, long long *plt_fine, 
+                        real **d_cc_phi, real **d_cc_theta, 
+                        long long *p, long long *p1,
+                        real **d_field_mid, real **d_field_fine)
+{
+    long long elements(0), blocks(0);
+    dim3 threadsPerBlock, blocksPerGrid;
+
+    elements = (*plp_coarse) * (*plt_fine);
+
+    threadsPerBlock = 256;
+
+    blocks = elements + (threadsPerBlock.x - 1);
+    blocksPerGrid.x = min((int) blocks / threadsPerBlock.x, MIN_GRID_DIM_LEN);
+    blocksPerGrid.y = (((blocks / threadsPerBlock.x) + MIN_GRID_DIM_LEN - 1) / MIN_GRID_DIM_LEN);
+
+    std::cout << "launching single_iterpn_01_kernel with " << *plp_coarse << " phi-indices, " <<
+        *plt_fine << " theta indices " << std::endl;
+    std::cout << "block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " X " << blocksPerGrid.y<< " blocks" << std::endl;
+
+    std::cout <<  " d_field_coarse: " << *d_field_coarse << std::endl;
+    std::cout <<  " d_field_mid: " << *d_field_mid << std::endl;
+    std::cout <<  " d_cc_theta: " << *d_cc_theta << std::endl;
+    std::cout <<  " subdiv_phi: " << *subdiv_phi << std::endl;
+    std::cout <<  " subdiv_thata: " << *subdiv_theta << std::endl;
+    std::cout <<  " p: " << *p << std::endl;
+    std::cout <<  " p1: " << *p1 << std::endl;
+
+    int *interp_theta_lut(0);
+    cudaMallocHost(&interp_theta_lut, *plt_fine * 3 * sizeof(int));
+    int *d_interp_theta_lut(0); 
+    cudaMalloc(&d_interp_theta_lut, *plt_fine * 3 * sizeof(int));
+    std::cout <<  " d_interp_theta_lut: " << d_interp_theta_lut << std::endl;
+
+    interp_theta_lut[0 * 3 + 0] = *subdiv_theta - 2;
+    interp_theta_lut[0 * 3 + 1] = 1;
+    interp_theta_lut[1 * 3 + 0] = *subdiv_theta - 1;
+    interp_theta_lut[1 * 3 + 1] = 1;
+
+    int i(0);
+    for(i = 0; i < (*subdiv_theta * (*plt_coarse - (2**p + *p1))); i++) {
+        interp_theta_lut[(i + 2) * 3 + 0]  = i  % *subdiv_theta;
+        interp_theta_lut[(i + 2) * 3 + 1]  = (i  % *subdiv_theta) == 0 ? 0 : 1;
+    }
+
+    interp_theta_lut[(i + 2) * 3 + 0] = 0;
+    interp_theta_lut[(i + 2) * 3 + 1] = 0;
+    i++;
+    interp_theta_lut[(i + 2) * 3 + 0] = 1;
+    interp_theta_lut[(i + 2) * 3 + 1] = 1;
+    i++;
+    interp_theta_lut[(i + 2) * 3 + 0] = 2;
+    interp_theta_lut[(i + 2) * 3 + 1] = 1;
+
+    std::ofstream f;
+    f.open("lut.txt");
+    for(i = 0; i <= ((*plt_coarse - 5) * *subdiv_theta + 5); i++) {
+        interp_theta_lut[i * 3 + 2] = *p + *p1 + (((i + 1) - *p - (interp_theta_lut[i * 3 + 0] + 1)) / *subdiv_theta) - 1;
+        f << i + 1 << ":"    <<  interp_theta_lut[i * 3 + 0] + 1 << "    ," << interp_theta_lut[i * 3 + 1] << "    ," << interp_theta_lut[i * 3 + 2] + 1 << std::endl; 
+        std::cout << i << std::endl;
+    }
+    f.close();
+
+    cudaMemcpy(d_interp_theta_lut, interp_theta_lut, *plt_fine * 3 * sizeof(int), cudaMemcpyHostToDevice);
+    cudaError_t devRc = cudaGetLastError();
+    printf("cudaMemcpy() returned %s\n", cudaGetErrorString(devRc));
+
+    single_interp_01_kernel<<<blocksPerGrid, threadsPerBlock>>> ((cmplx3 *) *d_field_coarse, 
+                                                                (cmplx3 *) *d_field_mid, 
+                                                                *d_cc_theta, d_interp_theta_lut, 
+                                                                *plp_coarse, *plt_fine, *subdiv_theta, *p, *p1);
+
+    devRc = cudaGetLastError();
+    printf("single_interp_01 kernel launch returned %s\n", cudaGetErrorString(devRc));
+
+    cudaDeviceSynchronize();
+
+    elements = (*plp_fine) * (*plt_fine);
+
+    threadsPerBlock = 256;
+
+    blocks = elements + (threadsPerBlock.x - 1);
+    blocksPerGrid.x = min((int) blocks / threadsPerBlock.x, MIN_GRID_DIM_LEN);
+    blocksPerGrid.y = (((blocks / threadsPerBlock.x) + MIN_GRID_DIM_LEN - 1) / MIN_GRID_DIM_LEN);
+
+    std::cout << "launching single_iterpn_02_kernel with " << *plp_fine << " phi-indices, " <<
+        *plt_fine << " theta indices " << std::endl;
+    std::cout << "block size: " << threadsPerBlock.x << ", " << blocksPerGrid.x << " X " << blocksPerGrid.y<< " blocks" << std::endl;
+
+    single_interp_02_kernel<<<blocksPerGrid, threadsPerBlock>>> ((cmplx3 *) *d_field_mid, 
+                                                                (cmplx3 *) *d_field_fine, 
+                                                                *d_cc_phi, d_interp_theta_lut, 
+                                                                *plp_coarse, *plp_fine, *plt_fine, *subdiv_phi, *p, *p1);
+
+    devRc = cudaGetLastError();
+    printf("single_interp_02 kernel launch returned %s\n", cudaGetErrorString(devRc));
+
+    devRc = cudaFree(d_interp_theta_lut);
+    printf("cudaFree returned %s\n", cudaGetErrorString(devRc));
+}
+
+
 
 }
 
