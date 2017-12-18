@@ -489,9 +489,9 @@ __global__ void prep_seg_4_kernel(cmplx3 *temp_in,
 			 	 int plp, int plt, int iCol)
 {
     //int totalPatches(ipe - ipb + 1);
-    int patchStride(plt * plp * 2);
-    int phiStride(plt * 2);
-    int thetaStride(2); //due to iCol dimension
+    int patchStride(plt * plp * 1);
+    int phiStride(plt * 1);
+    int thetaStride(1); //due to iCol dimension
     
     int patchPhiOffset(((blockIdx.z * MAX_GRID_DIM_LEN) + blockIdx.y) * blockDim.y);
     int thetaOffset(blockIdx.x * blockDim.x) ;
@@ -1293,6 +1293,77 @@ __global__ void agregation_seg_2_kernel(real3 *tempr_in,
 }
 
 
+__global__ void interp_finalize_kernel(real3 *tempr,
+                                 real3 *tempi,
+                                 cmplx3 *Ucar,
+                                 int total_patches,
+                                 int plp, int plt)
+{
+    int theta_stride(plp * total_patches);
+    int phi_stride(total_patches);
+    int patch_stride(1);
+    int theta_idx(blockIdx.y * blockDim.y + threadIdx.y);
+
+    if( theta_idx >= plt ) {
+        return;
+    }
+
+    int x_idx((((blockIdx.z * MIN_GRID_DIM_LEN) + blockIdx.x) * blockDim.x) + threadIdx.x);
+    int phi_idx(x_idx / total_patches);
+    int patch_idx(x_idx % total_patches);
+
+    __shared__ cuDoubleComplex ef_tile_x[TILE_SIZE_Y][TILE_SIZE_X + 1];
+    __shared__ cuDoubleComplex ef_tile_y[TILE_SIZE_Y][TILE_SIZE_X + 1];
+    __shared__ cuDoubleComplex ef_tile_z[TILE_SIZE_Y][TILE_SIZE_X + 1];
+    
+    int tile_write_x(threadIdx.y);
+    int tile_write_y(threadIdx.x);
+    int src_idx(theta_idx * theta_stride + phi_idx * phi_stride + patch_idx * patch_stride);
+
+    real3 r_in(tempr[src_idx]);
+    real3 i_in(tempi[src_idx]);
+
+    ef_tile_x[tile_write_y][tile_write_x] = make_cuDoubleComplex(r_in.x, i_in.x); 
+    ef_tile_y[tile_write_y][tile_write_x] = make_cuDoubleComplex(r_in.y, i_in.y); 
+    ef_tile_z[tile_write_y][tile_write_x] = make_cuDoubleComplex(r_in.z, i_in.z);
+
+    __syncthreads();
+
+    if( (theta_idx == 1987) && (phi_idx == 1113)) {
+        printf("thread (%d, %d), patch %d, read x value %f + %fi from index: %x\n", threadIdx.x, threadIdx.y, patch_idx, r_in.x, i_in.x, src_idx);
+    }
+    ///////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+    theta_stride = 1;
+    phi_stride = plt;
+    patch_stride = plp*plt;
+
+    theta_idx = blockIdx.y * blockDim.y + threadIdx.x;
+    int y_idx((((blockIdx.z * MIN_GRID_DIM_LEN) + blockIdx.x) * blockDim.x) + threadIdx.y);
+    patch_idx = y_idx % total_patches;
+    phi_idx = y_idx / total_patches;
+
+    cmplx3 field_out;
+
+    field_out.x.x = ef_tile_x[threadIdx.y][threadIdx.x].x;
+    field_out.x.y = ef_tile_x[threadIdx.y][threadIdx.x].y;
+    field_out.y.x = ef_tile_y[threadIdx.y][threadIdx.x].x;
+    field_out.y.y = ef_tile_y[threadIdx.y][threadIdx.x].y;
+    field_out.z.x = ef_tile_z[threadIdx.y][threadIdx.x].x;
+    field_out.z.y = ef_tile_z[threadIdx.y][threadIdx.x].y;
+    
+    int dst_idx(patch_idx * patch_stride + phi_idx * phi_stride + theta_idx * theta_stride);
+
+    if( (theta_idx == 1987) && (phi_idx == 1113)) {
+        printf("thread (%d, %d), patch %d, phi %d, theta %d, wrote x value %f + %fi to index: %x\n", threadIdx.x, threadIdx.y, patch_idx, phi_idx, theta_idx, field_out.x.x, field_out.x.y, dst_idx);
+    }
+
+    if( dst_idx > ((plt * plp * total_patches) - 1) ) {
+        return;
+    }
+
+    Ucar[dst_idx] = field_out;
+}
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 // TBD: 
@@ -2045,6 +2116,64 @@ void agregation_(real **d_e_f_1r,
 #endif    
 }
 
+
+
+
+
+
+void interp_finalize_(real **d_tempr,
+                 real **d_tempi,
+                 real **d_Ucar,
+                 long long *ipb, long long *ipe,
+                 long long *plp, long long *plt)
+{
+    long long patches(0), blocks(0);
+    cudaError_t devRc;
+    dim3 threadsPerBlock, blocksPerGrid;
+
+#ifdef SINGLE_PRECISION_INTERP
+    std::cout << "-------- ATTENTION! RUNNING IN SINGLE PRECISION MODE! --------" << std::endl;
+#endif
+    //long long packFactor(TILE_SIZE_Y / patches);
+    //long long packed((packFactor * patches) / TILE_SIZE_Y);
+    patches = *ipe - *ipb + 1;    
+
+    threadsPerBlock.x = TILE_SIZE_X;
+    threadsPerBlock.y = TILE_SIZE_Y;
+    blocksPerGrid.y = (*plt + TILE_SIZE_Y - 1) / TILE_SIZE_Y;
+
+    blocks = ((*plp * patches) + TILE_SIZE_Y - 1);
+    blocksPerGrid.x = min(((int) blocks / TILE_SIZE_X), MIN_GRID_DIM_LEN);
+    blocksPerGrid.z = ((blocks / TILE_SIZE_X) + MIN_GRID_DIM_LEN - 1) / MIN_GRID_DIM_LEN;
+
+    std::cout << "launching phase6 with " << patches << " patches, " << *plp << " phi-indices, " <<
+        *plt << " theta indices " << std::endl;
+    std::cout << "block size: " << threadsPerBlock.x << " X " << ", " << blocksPerGrid.x << " X " << blocksPerGrid.y << " X " << blocksPerGrid.z << " blocks" << std::endl;
+
+    std::cout <<  " d_tempr: " << *d_tempr << std::endl;
+    std::cout <<  " d_tempi: " << *d_tempi << std::endl;
+    std::cout <<  " d_Ucar: " << *d_Ucar << std::endl;
+    std::cout <<  " totalPatches: " << patches << std::endl;
+    std::cout <<  " plp: " << *plp << std::endl;
+    std::cout <<  " plt: " << *plt << std::endl;
+    /*
+    */
+    interp_finalize_kernel<<<blocksPerGrid, threadsPerBlock>>> ((real3 *) *d_tempr,
+         (real3 *) *d_tempi,
+         (cmplx3 *) *d_Ucar,
+         patches,
+         *plp, *plt);
+    devRc = cudaGetLastError();
+    printf("phase 6 kernel launch returned %s\n", cudaGetErrorString(devRc));
+    
+    cudaDeviceSynchronize();    
+}
+
+
+
+
+
+
 void grid_obs_gpu_(vect3 **d_grid_rhat, 
                long long *plt, long long *plp,
                real *d_th, real *d_phi,
@@ -2184,7 +2313,7 @@ void single_interp_gpu_(real **d_field_coarse,
     for(i = 0; i <= ((*plt_coarse - 5) * *subdiv_theta + 5); i++) {
         interp_theta_lut[i * 3 + 2] = *p + *p1 + (((i + 1) - *p - (interp_theta_lut[i * 3 + 0] + 1)) / *subdiv_theta) - 1;
         f << i + 1 << ":"    <<  interp_theta_lut[i * 3 + 0] + 1 << "    ," << interp_theta_lut[i * 3 + 1] << "    ," << interp_theta_lut[i * 3 + 2] + 1 << std::endl; 
-        std::cout << i << std::endl;
+        //std::cout << i << std::endl;
     }
     f.close();
 
