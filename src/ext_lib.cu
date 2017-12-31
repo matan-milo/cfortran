@@ -1333,7 +1333,7 @@ __global__ void interp_finalize_kernel(real3 *tempr,
         printf("thread (%d, %d), patch %d, read x value %f + %fi from index: %x\n", threadIdx.x, threadIdx.y, patch_idx, r_in.x, i_in.x, src_idx);
     }
     ///////////////////////////////////////////////////////////////////////////////////////////////////////////
-
+    /*
     theta_stride = 1;
     phi_stride = plt;
     patch_stride = plp*plt;
@@ -1342,15 +1342,15 @@ __global__ void interp_finalize_kernel(real3 *tempr,
     int y_idx((((blockIdx.z * MIN_GRID_DIM_LEN) + blockIdx.x) * blockDim.x) + threadIdx.y);
     patch_idx = y_idx % total_patches;
     phi_idx = y_idx / total_patches;
-
+    */
     cmplx3 field_out;
 
-    field_out.x.x = ef_tile_x[threadIdx.y][threadIdx.x].x;
-    field_out.x.y = ef_tile_x[threadIdx.y][threadIdx.x].y;
-    field_out.y.x = ef_tile_y[threadIdx.y][threadIdx.x].x;
-    field_out.y.y = ef_tile_y[threadIdx.y][threadIdx.x].y;
-    field_out.z.x = ef_tile_z[threadIdx.y][threadIdx.x].x;
-    field_out.z.y = ef_tile_z[threadIdx.y][threadIdx.x].y;
+    field_out.x.x = ef_tile_x[threadIdx.x][threadIdx.y].x;
+    field_out.x.y = ef_tile_x[threadIdx.x][threadIdx.y].y;
+    field_out.y.x = ef_tile_y[threadIdx.x][threadIdx.y].x;
+    field_out.y.y = ef_tile_y[threadIdx.x][threadIdx.y].y;
+    field_out.z.x = ef_tile_z[threadIdx.x][threadIdx.y].x;
+    field_out.z.y = ef_tile_z[threadIdx.x][threadIdx.y].y;
     
     int dst_idx(patch_idx * patch_stride + phi_idx * phi_stride + theta_idx * theta_stride);
 
