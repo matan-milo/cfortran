@@ -341,6 +341,75 @@ __global__ void integration_seg_1_kernel(real3 *C_grid_rhat1,
     uc[thetaIndex*plp*totalPatches + phiIndex*totalPatches + patchIndex] = cmplx; 
 }
 
+__global__ void integration_seg_2_kernel(cmplx3 *temp,
+                                 cmplx3 *Ucar,
+                                 int total_patches,
+                                 int plp, int plt)
+{
+    int theta_stride(plp * total_patches);
+    int phi_stride(total_patches);
+    int patch_stride(1);
+    int patch_idx(blockIdx.x * blockDim.x + threadIdx.x);
+
+    int y_idx((((blockIdx.z * MIN_GRID_DIM_LEN) + blockIdx.y) * blockDim.y) + threadIdx.y);
+    int phi_idx(y_idx / plt);
+    int theta_idx(y_idx % plt);
+
+    if( phi_idx >= plp ) {
+    //    return;
+    }
+
+    __shared__ cuDoubleComplex ef_tile_x[TILE_SIZE_Y][TILE_SIZE_X + 1];
+    __shared__ cuDoubleComplex ef_tile_y[TILE_SIZE_Y][TILE_SIZE_X + 1];
+    __shared__ cuDoubleComplex ef_tile_z[TILE_SIZE_Y][TILE_SIZE_X + 1];
+    
+    int tile_write_x(threadIdx.y);
+    int tile_write_y(threadIdx.x);
+    int src_idx(theta_idx * theta_stride + phi_idx * phi_stride + patch_idx * patch_stride);
+
+    cmplx3 c_in(temp[src_idx]);
+
+    ef_tile_x[tile_write_y][tile_write_x] = c_in.x; 
+    ef_tile_y[tile_write_y][tile_write_x] = c_in.y; 
+    ef_tile_z[tile_write_y][tile_write_x] = c_in.z;
+
+    __syncthreads();
+
+    if( (theta_idx == 1987) && (phi_idx == 1113)) {
+        //printf("thread (%d, %d), patch %d, read x value %f + %fi from index: %x\n", threadIdx.x, threadIdx.y, patch_idx, r_in.x, i_in.x, src_idx);
+    }
+    cmplx3 field_out;
+
+    field_out.x.x = ef_tile_x[threadIdx.y][threadIdx.x].x;
+    field_out.x.y = ef_tile_x[threadIdx.y][threadIdx.x].y;
+    field_out.y.x = ef_tile_y[threadIdx.y][threadIdx.x].x;
+    field_out.y.y = ef_tile_y[threadIdx.y][threadIdx.x].y;
+    field_out.z.x = ef_tile_z[threadIdx.y][threadIdx.x].x;
+    field_out.z.y = ef_tile_z[threadIdx.y][threadIdx.x].y;
+
+    int angle_offset(y_idx - threadIdx.y);
+    int patch_offset(patch_idx - threadIdx.x);
+
+    phi_idx = (angle_offset + threadIdx.x) / plt;
+    theta_idx = (angle_offset + threadIdx.x) % plt;
+    patch_idx = (patch_offset + threadIdx.y);
+    theta_stride = 1;
+    phi_stride = plt;
+    patch_stride = plp * plt;
+    
+    int dst_idx(patch_idx * patch_stride + phi_idx * phi_stride + theta_idx * theta_stride);
+/*
+    if( (theta_idx == 1987) && (phi_idx == 1113)) {
+        printf("thread (%d, %d), patch %d, phi %d, theta %d, wrote x value %f + %fi to index: %x\n", threadIdx.x, threadIdx.y, patch_idx, phi_idx, theta_idx, field_out.x.x, field_out.x.y, dst_idx);
+    }
+*/
+    if( dst_idx > ((plt * plp * total_patches) - 1) ) {
+        return;
+    }
+
+    Ucar[dst_idx] = field_out;
+}
+
 __global__ void prep_seg_1_kernel(
          vect3 *d_C_grid_rhat, 
          real3 *d_I_grid_rhat_ip1, 
@@ -1430,6 +1499,7 @@ void end_prof_range(const char *name)
 
 void fnlvl_integration_(real **d_C_grid_rhat1,
                         real **d_uc,
+                        real **d_uc_out,
                         real **d_real_integrand_prep_J_ip,
                         real **d_imag_integrand_prep_J_ip,
                         real **d_rprime_iwi1,
@@ -1494,11 +1564,39 @@ void fnlvl_integration_(real **d_C_grid_rhat1,
          *nWi,
          *k0);
 
-    long long devRc = cudaGetLastError();
+    cudaError_t devRc = cudaGetLastError();
     //if(devRc) {
 	printf("seg 1 kernel launch returned %s\n", cudaGetErrorString(cudaGetLastError()));
     //}
   /**/
+    cudaDeviceSynchronize();    
+
+    threadsPerBlock.x = TILE_SIZE_X;
+    threadsPerBlock.y = TILE_SIZE_Y;
+    blocksPerGrid.x = (patches + TILE_SIZE_X - 1) / TILE_SIZE_X;
+
+    blocks = ((*plp * *plt) + TILE_SIZE_Y - 1);
+    blocksPerGrid.y = min(((int) blocks / TILE_SIZE_Y), MIN_GRID_DIM_LEN);
+    blocksPerGrid.z = ((blocks / TILE_SIZE_Y) + MIN_GRID_DIM_LEN - 1) / MIN_GRID_DIM_LEN;
+
+    std::cout << "launching inegraion seg2 with " << patches << " patches, " << *plp << " phi-indices, " <<
+        *plt << " theta indices " << std::endl;
+    std::cout << "block size: " << threadsPerBlock.x << " X " << ", " << blocksPerGrid.x << " X " << blocksPerGrid.y << " X " << blocksPerGrid.z << " blocks" << std::endl;
+
+    std::cout <<  " d_uc: " << *d_uc << std::endl;
+    std::cout <<  " d_uc_out: " << *d_uc_out << std::endl;
+    std::cout <<  " totalPatches: " << patches << std::endl;
+    std::cout <<  " plp: " << *plp << std::endl;
+    std::cout <<  " plt: " << *plt << std::endl;
+    /*
+    */
+    integration_seg_2_kernel<<<blocksPerGrid, threadsPerBlock>>> ((cmplx3 *) *d_uc,
+         (cmplx3 *) *d_uc_out,
+         patches,
+         *plp, *plt);
+    devRc = cudaGetLastError();
+    printf("integration seg2 kernel launch returned %s\n", cudaGetErrorString(devRc));
+    
     cudaDeviceSynchronize();    
 }
 
