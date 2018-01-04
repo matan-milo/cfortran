@@ -355,10 +355,6 @@ __global__ void integration_seg_2_kernel(cmplx3 *temp,
     int phi_idx(y_idx / plt);
     int theta_idx(y_idx % plt);
 
-    if( phi_idx >= plp ) {
-    //    return;
-    }
-
     __shared__ cuDoubleComplex ef_tile_x[TILE_SIZE_Y][TILE_SIZE_X + 1];
     __shared__ cuDoubleComplex ef_tile_y[TILE_SIZE_Y][TILE_SIZE_X + 1];
     __shared__ cuDoubleComplex ef_tile_z[TILE_SIZE_Y][TILE_SIZE_X + 1];
@@ -398,12 +394,20 @@ __global__ void integration_seg_2_kernel(cmplx3 *temp,
     patch_stride = plp * plt;
     
     int dst_idx(patch_idx * patch_stride + phi_idx * phi_stride + theta_idx * theta_stride);
-/*
-    if( (theta_idx == 1987) && (phi_idx == 1113)) {
-        printf("thread (%d, %d), patch %d, phi %d, theta %d, wrote x value %f + %fi to index: %x\n", threadIdx.x, threadIdx.y, patch_idx, phi_idx, theta_idx, field_out.x.x, field_out.x.y, dst_idx);
+
+    if( (patch_idx == 2) && (theta_idx == 0) && (phi_idx == 0)) {
+        printf("thread (%d, %d), patch %d, phi %d, theta %d, wrote x value %f + %fi to index: %d\n", threadIdx.x, threadIdx.y, patch_idx, phi_idx, theta_idx, field_out.x.x, field_out.x.y, dst_idx);
     }
+    else if( dst_idx == 9490 ) {
+        printf("thread (%d, %d), patch %d, phi %d, theta %d, wrote x value %f + %fi to index: %d\n", threadIdx.x, threadIdx.y, patch_idx, phi_idx, theta_idx, field_out.x.x, field_out.x.y, dst_idx);
+    }
+/*
 */
     if( dst_idx > ((plt * plp * total_patches) - 1) ) {
+        return;
+    }
+
+    if( phi_idx >= plp ) {
         return;
     }
 
@@ -1589,11 +1593,11 @@ void fnlvl_integration_(real **d_C_grid_rhat1,
     std::cout <<  " plp: " << *plp << std::endl;
     std::cout <<  " plt: " << *plt << std::endl;
     /*
-    */
     integration_seg_2_kernel<<<blocksPerGrid, threadsPerBlock>>> ((cmplx3 *) *d_uc,
          (cmplx3 *) *d_uc_out,
          patches,
          *plp, *plt);
+    */
     devRc = cudaGetLastError();
     printf("integration seg2 kernel launch returned %s\n", cudaGetErrorString(devRc));
     
