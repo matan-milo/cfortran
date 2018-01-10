@@ -395,13 +395,13 @@ __global__ void integration_seg_2_kernel(cmplx3 *temp,
     
     int dst_idx(patch_idx * patch_stride + phi_idx * phi_stride + theta_idx * theta_stride);
 
+/*
     if( (patch_idx == 2) && (theta_idx == 0) && (phi_idx == 0)) {
         printf("thread (%d, %d), patch %d, phi %d, theta %d, wrote x value %f + %fi to index: %d\n", threadIdx.x, threadIdx.y, patch_idx, phi_idx, theta_idx, field_out.x.x, field_out.x.y, dst_idx);
     }
     else if( dst_idx == 9490 ) {
         printf("thread (%d, %d), patch %d, phi %d, theta %d, wrote x value %f + %fi to index: %d\n", threadIdx.x, threadIdx.y, patch_idx, phi_idx, theta_idx, field_out.x.x, field_out.x.y, dst_idx);
     }
-/*
 */
     if( dst_idx > ((plt * plp * total_patches) - 1) ) {
         return;
@@ -1593,11 +1593,11 @@ void fnlvl_integration_(real **d_C_grid_rhat1,
     std::cout <<  " plp: " << *plp << std::endl;
     std::cout <<  " plt: " << *plt << std::endl;
     /*
+    */
     integration_seg_2_kernel<<<blocksPerGrid, threadsPerBlock>>> ((cmplx3 *) *d_uc,
          (cmplx3 *) *d_uc_out,
          patches,
          *plp, *plt);
-    */
     devRc = cudaGetLastError();
     printf("integration seg2 kernel launch returned %s\n", cudaGetErrorString(devRc));
     
