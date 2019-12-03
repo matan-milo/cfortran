@@ -1,0 +1,299 @@
+#include <iostream>
+#include <stdlib.h> 
+#include <time.h>
+#include <sstream>
+#include <iostream>
+#include <iomanip>
+#include <vector>
+#include <math.h>
+#include <ctime>
+#include <limits>
+#include "/usr/local/cuda/include/cuda_runtime_api.h"
+#include "/usr/local/cuda/include/nvToolsExt.h"
+
+#include "ext_lib.h"
+//#include "../unit_test_utils/src/UnitTestUtils.h"
+
+#define MEM_LOG 29
+#define MEM_SIZE ((1 << MEM_LOG))
+#define MEM_MASK (MEM_SIZE - 1)
+#define MAX_ITR 100000 
+#define MAX_GRID_X 50000
+#define PAGE_LOG 1
+//#define PAGE_SIZE ((1 << PAGE_LOG))
+//#define PAGE_MASK (PAGE_SIZE-1)
+
+int bw_test_CPU(int page_log)
+{
+	srand(time(NULL));
+
+    int cntr(0), i(0), k(0);
+	register int val(0);
+	int *p_buff(0);// = new int[MEM_SIZE];
+	int *p_buff_seq(0);// = new int[MEM_SIZE];
+    //long long rng(1);
+    int PAGE_SIZE(1 << page_log);
+    int n_pages(MEM_SIZE >> page_log);
+    cudaError_t rc;
+
+    rc = cudaMallocHost((void **) &p_buff, MEM_SIZE * sizeof(int));
+    std::cout << MEM_SIZE << "/" << MEM_SIZE * sizeof(int) << "elements/bytes of page-locked memory allocated. return code: " << rc << std::endl; 
+    rc = cudaMallocHost((void **) &p_buff_seq, MEM_SIZE * sizeof(int));
+    std::cout << MEM_SIZE << "/" << MEM_SIZE * sizeof(int) << "elements/bytes of page-locked memory allocated. return code: " << rc << std::endl; 
+
+    cntr = 0;
+    begin_prof_range("arithmetics for gauge");
+	for(i = 0; i < n_pages; i++) {
+		for(k = 0;k < PAGE_SIZE; k++) {
+			//int ofst((rand() & MEM_MASK));
+			val = (((i/i) << page_log) + k) & 1;
+    	    cntr += val;
+  		}
+	}
+	end_prof_range("");
+	
+ 	std::cout << "bw test results for arithmetic gauge " << i * k << " iterations: " << cntr << std::endl;
+
+    cntr = 0;
+    begin_prof_range("random write");
+	for(k = 0;k < PAGE_SIZE; k++) {
+		for(i = 0; i < (MEM_SIZE >> page_log); i++) {
+			//int ofst((rand() & MEM_MASK));
+			p_buff[(i << page_log) + k] = 1;
+  		}
+	}
+	end_prof_range("");
+
+    cntr = 0;
+    begin_prof_range("random read");
+	for(k = 0;k < PAGE_SIZE; k++) {
+		for(i = 0; i < (MEM_SIZE >> page_log); i++) {
+			//int ofst((rand() & MEM_MASK));
+			val = p_buff[(i << page_log) + k];
+    	    cntr += val;
+  		}
+	}
+	end_prof_range("");
+	
+ 	std::cout << "bw test results for sequence " << i * k << " iterations: " << cntr << std::endl;
+
+    cntr = 0;
+    begin_prof_range("sequential write");
+	for(i = 0; i < (MEM_SIZE >> page_log); i++) {
+		for(k = 0;k < PAGE_SIZE; k++) {
+			//int ofst((rand() & MEM_MASK));
+			p_buff_seq[(i << page_log) + k] = 1;
+  		}
+	}
+	end_prof_range("");
+
+    cntr = 0;
+    begin_prof_range("sequential read");
+	for(i = 0; i < (MEM_SIZE >> page_log); i++) {
+		for(k = 0;k < PAGE_SIZE; k++) {
+			//int ofst((rand() & MEM_MASK));
+			val = p_buff_seq[(i << page_log) + k];
+    	    cntr += val;
+  		}
+	}
+	end_prof_range("");
+	
+	std::cout << "bw test results for sequence " << i * k << " iterations: " << cntr << std::endl;
+
+	cudaFree(p_buff);
+    cudaFree(p_buff_seq);
+	return 0;
+}
+
+__global__ void random_read_k(int *buff, int elements, int page_log)
+{
+    long long idx((((blockIdx.y * MAX_GRID_X) + blockIdx.x) * blockDim.x) + threadIdx.x);
+
+    //int page_idx(idx & PAGE_MASK);
+    //int cell_idx(idx >> PAGE_LOG);
+    //int final_idx(page_idx << PAGE_LOG + cell_idx);
+    long long page_idx(idx << page_log);
+    long long cell_idx(page_idx >> MEM_LOG);
+    long long final_idx((page_idx & MEM_MASK) | cell_idx);
+
+    if( final_idx >= elements ) {
+        return;
+    }
+
+    if( final_idx < 0 ) {
+        return;
+    }
+
+    //__shared__ int dst[256];
+
+    //dst[threadIdx.x] = buff[final_idx];
+    buff[final_idx] = buff[final_idx] + 1;
+}
+
+__global__ void random_write_k(int *buff, int elements, int page_log)
+{
+    long long idx((((blockIdx.y * MAX_GRID_X) + blockIdx.x) * blockDim.x) + threadIdx.x);
+
+    //int page_idx(idx & PAGE_MASK);
+    //int cell_idx(idx >> PAGE_LOG);
+    //int final_idx(page_idx << PAGE_LOG + cell_idx);
+    long long page_idx(idx << page_log);
+    long long cell_idx(page_idx >> MEM_LOG);
+    long long final_idx((page_idx & MEM_MASK) | cell_idx);
+
+    if( final_idx >= elements ) {
+        return;
+    }
+
+    if( final_idx < 0 ) {
+        return;
+    }
+    
+    //if( idx < 256 ) {
+    //    printf("idx %ld writing to address: %ld\n", idx, final_idx);
+    //}
+
+    buff[final_idx] = 1;
+}
+
+__global__ void seq_read_k(int *buff, long elements, int page_log)
+{
+    long long idx((((blockIdx.y * MAX_GRID_X) + blockIdx.x) * blockDim.x) + threadIdx.x);
+
+    long long page_idx(idx & ~((1 << page_log) - 1));
+    long long cell_idx(idx & ((1 << page_log) - 1));
+    long long final_idx((page_idx & MEM_MASK) | cell_idx);
+
+    if( final_idx >= elements ) {
+        return;
+    }
+
+    if( final_idx < 0 ) {
+        return;
+    }
+
+    //__shared__ int dst[256];
+
+    //printf("idx: %d\n", final_idx);
+    //dst[threadIdx.x] = buff[final_idx];
+    buff[final_idx] = buff[final_idx] + 1;
+}
+
+__global__ void seq_write_k(int *buff, long elements, int page_log)
+{
+    long long idx((((blockIdx.y * MAX_GRID_X) + blockIdx.x) * blockDim.x) + threadIdx.x);
+
+    long long page_idx(idx & ~((1 << page_log) - 1));
+    long long cell_idx(idx & ((1 << page_log) - 1));
+    long long final_idx((page_idx & MEM_MASK) | cell_idx);
+
+    if( final_idx >= elements ) {
+        return;
+    }
+
+    if( final_idx < 0 ) {
+        return;
+    }
+
+    buff[final_idx] = 1;
+}
+
+int bw_test_GPU(int page_log)
+{
+    long elements(MEM_SIZE);
+    dim3 threads_per_block, blocks_per_grid;  
+    
+    int *dst(0);
+    cudaError_t rc(cudaSuccess);
+
+    rc = cudaSetDevice(0);
+    if( rc != cudaSuccess ) {
+        std::cout << "CUDA dev Error " << rc << std::endl;
+    } 
+    rc = cudaMalloc((void **) &dst, MEM_SIZE * sizeof(int));
+    if( rc != cudaSuccess ) {
+        std::cout << "CUDA Error " << rc << std::endl;
+    } 
+    std::cout << "device pointer at " << dst << ". size: " << MEM_SIZE * sizeof(int) << std::endl;
+    rc = cudaMemset(dst, 0, MEM_SIZE);
+    if( rc != cudaSuccess ) {
+        std::cout << "CUDA Error " << rc << std::endl;
+    } 
+    
+    threads_per_block = 256;
+    int blocks(elements + threads_per_block.x - 1);
+    blocks_per_grid.x = min((int) (blocks/threads_per_block.x), MAX_GRID_X);
+    blocks_per_grid.y = (((blocks/threads_per_block.x) + MAX_GRID_X-1) / MAX_GRID_X);
+    std::cout << elements << " elements in grid" << std::endl;
+    std::cout << blocks_per_grid.x << " X " << blocks_per_grid.y << " blocks of 256 threads in grid" << std::endl;
+    
+    std::cout << "starting random write test.... ";
+    begin_prof_range("r_write");
+    random_write_k<<<blocks_per_grid, threads_per_block>>>(dst, elements, page_log);
+    rc = cudaDeviceSynchronize();
+    end_prof_range("");
+    if( rc != cudaSuccess ) {
+        std::cout << "CUDA Error " << rc << ": " << cudaGetErrorName(rc) << std::endl;
+    } 
+    std::cout << "done!" << std::endl;
+    
+    //return 0;
+    
+    begin_prof_range("r_read");
+    random_read_k<<<blocks_per_grid, threads_per_block>>>(dst, elements, page_log);
+    rc = cudaDeviceSynchronize();
+    end_prof_range("r_read");
+    if( rc != cudaSuccess ) {
+        std::cout << "CUDA Error " << rc << ": " << cudaGetErrorName(rc) << std::endl;
+    } 
+    /*
+    */
+    begin_prof_range("s_write");
+    seq_write_k<<<blocks_per_grid, threads_per_block>>>(dst, elements, page_log);
+    rc = cudaDeviceSynchronize();
+    end_prof_range("s_write");
+    if( rc != cudaSuccess ) {
+        std::cout << "CUDA Error " << rc << ": " << cudaGetErrorName(rc) << std::endl;
+    } 
+    
+    begin_prof_range("s_read");
+    seq_read_k<<<blocks_per_grid, threads_per_block>>>(dst, elements, page_log);
+    rc = cudaDeviceSynchronize();
+    end_prof_range("s_read");
+    if( rc != cudaSuccess ) {
+        std::cout << "CUDA Error " << rc << ": " << cudaGetErrorName(rc) << std::endl;
+    } 
+    return 0;
+}
+
+int main(int argc, char *argv[])
+{
+    int page_log(PAGE_LOG);
+    std::string str_method;
+    //get_cmd_arg_val("--page_log2", cmd_val);
+    //std::cout << "received arg " << cmd_val << std::endl;
+    if( argc < 2 ) {
+        std::cout << "ERROR: at least 1 input expected" << std::endl;
+    }
+
+    if( argc > 1 ) {
+        str_method = argv[1];
+    }
+        
+    if( argc > 2 ) {
+        page_log = atoi(argv[2]);
+    }
+
+    std::cout << "received req_method: " << str_method << ", arg: " << page_log << std::endl;
+        
+    if( str_method == "CPU" ) {
+        std::cout << "initiating CPU test" << std::endl;
+        bw_test_CPU(page_log);
+    }
+
+    else {
+        std::cout << "initiating GPU test" << std::endl;
+        bw_test_GPU(page_log);
+    }
+}
+
