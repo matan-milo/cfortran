@@ -14,7 +14,8 @@
 #include "ext_lib.h"
 //#include "../unit_test_utils/src/UnitTestUtils.h"
 
-#define MEM_LOG 29
+#define ELEMENTS_LOG 22
+#define MEM_LOG 30
 #define MEM_SIZE ((1 << MEM_LOG))
 #define MEM_MASK (MEM_SIZE - 1)
 #define MAX_ITR 100000 
@@ -27,8 +28,8 @@ int bw_test_CPU(int page_log)
 {
 	srand(time(NULL));
 
-    int cntr(0), i(0), k(0);
-	register int val(0);
+    int i(0), k(0);
+	volatile register int val(0), cntr(0);
 	int *p_buff(0);// = new int[MEM_SIZE];
 	int *p_buff_seq(0);// = new int[MEM_SIZE];
     //long long rng(1);
@@ -46,8 +47,8 @@ int bw_test_CPU(int page_log)
 	for(i = 0; i < n_pages; i++) {
 		for(k = 0;k < PAGE_SIZE; k++) {
 			//int ofst((rand() & MEM_MASK));
-			val = (((i/i) << page_log) + k) & 1;
-    	    cntr += val;
+			val = ((i << page_log) + k);
+    	    //cntr += val;
   		}
 	}
 	end_prof_range("");
@@ -105,18 +106,17 @@ int bw_test_CPU(int page_log)
 	return 0;
 }
 
-__global__ void random_read_k(int *buff, int elements, int page_log)
+
+__global__ void random_read_AR_k(int *buff, int elements, int page_log)
 {
     long long idx((((blockIdx.y * MAX_GRID_X) + blockIdx.x) * blockDim.x) + threadIdx.x);
 
-    //int page_idx(idx & PAGE_MASK);
-    //int cell_idx(idx >> PAGE_LOG);
-    //int final_idx(page_idx << PAGE_LOG + cell_idx);
-    long long page_idx(idx << page_log);
-    long long cell_idx(page_idx >> MEM_LOG);
-    long long final_idx((page_idx & MEM_MASK) | cell_idx);
+    //long long page_idx(idx << page_log);
+    //long long cell_idx(page_idx >> MEM_LOG);
+    //long long final_idx((page_idx & MEM_MASK) | cell_idx);
+    long long final_idx(idx << page_log);
 
-    if( final_idx >= elements ) {
+    if( final_idx >= MEM_SIZE ) {
         return;
     }
 
@@ -124,24 +124,92 @@ __global__ void random_read_k(int *buff, int elements, int page_log)
         return;
     }
 
-    //__shared__ int dst[256];
+    __shared__ int dst[256];
 
-    //dst[threadIdx.x] = buff[final_idx];
-    buff[final_idx] = buff[final_idx] + 1;
+    dst[threadIdx.x] = idx;
+    //buff[final_idx] = buff[final_idx] + 1;
 }
 
+__global__ void random_read_k(int *buff, int elements, int page_log)
+{
+    long long idx((((blockIdx.y * MAX_GRID_X) + blockIdx.x) * blockDim.x) + threadIdx.x);
+
+    //long long page_idx(idx << page_log);
+    //long long cell_idx(page_idx >> MEM_LOG);
+    //long long final_idx((page_idx & MEM_MASK) | cell_idx);
+    long long final_idx(idx << page_log);
+
+    if( final_idx >= MEM_SIZE ) {
+        return;
+    }
+
+    if( final_idx < 0 ) {
+        return;
+    }
+
+    __shared__ int dst[256];
+
+    dst[threadIdx.x] = buff[final_idx];
+    //buff[final_idx] = buff[final_idx] + 1;
+}
+
+__global__ void seq_read_k(int *buff, long elements, int page_log)
+{
+    long long idx((((blockIdx.y * MAX_GRID_X) + blockIdx.x) * blockDim.x) + threadIdx.x);
+
+    //long long page_idx(idx & ~((1 << page_log) - 1));
+    //long long cell_idx(idx & ((1 << page_log) - 1));
+    long long final_idx(idx << page_log);
+
+    if( final_idx >= MEM_SIZE ) {
+        return;
+    }
+
+    if( final_idx < 0 ) {
+        return;
+    }
+
+    __shared__ int dst[256];
+
+    //printf("idx: %d\n", final_idx);
+    dst[threadIdx.x] = buff[idx];
+    //buff[final_idx] = buff[final_idx] + 1;
+}
+
+
+__global__ void random_write_AR_k(int *buff, int elements, int page_log)
+{
+    long long idx((((blockIdx.y * MAX_GRID_X) + blockIdx.x) * blockDim.x) + threadIdx.x);
+
+    //long long page_idx(idx << page_log);
+    //long long cell_idx(page_idx >> MEM_LOG);
+    //long long final_idx((page_idx & MEM_MASK) | cell_idx);
+    long long final_idx(idx << page_log);
+
+    if( final_idx >= MEM_SIZE ) {
+        return;
+    }
+
+    if( final_idx < 0 ) {
+        return;
+    }
+    
+    //if( idx < 256 ) {
+    //    printf("idx %ld writing to address: %ld\n", idx, final_idx);
+    //}
+
+    //buff[final_idx] = 1;
+}
 __global__ void random_write_k(int *buff, int elements, int page_log)
 {
     long long idx((((blockIdx.y * MAX_GRID_X) + blockIdx.x) * blockDim.x) + threadIdx.x);
 
-    //int page_idx(idx & PAGE_MASK);
-    //int cell_idx(idx >> PAGE_LOG);
-    //int final_idx(page_idx << PAGE_LOG + cell_idx);
-    long long page_idx(idx << page_log);
-    long long cell_idx(page_idx >> MEM_LOG);
-    long long final_idx((page_idx & MEM_MASK) | cell_idx);
+    //long long page_idx(idx << page_log);
+    //long long cell_idx(page_idx >> MEM_LOG);
+    //long long final_idx((page_idx & MEM_MASK) | cell_idx);
+    long long final_idx(idx << page_log);
 
-    if( final_idx >= elements ) {
+    if( final_idx >= MEM_SIZE ) {
         return;
     }
 
@@ -156,38 +224,15 @@ __global__ void random_write_k(int *buff, int elements, int page_log)
     buff[final_idx] = 1;
 }
 
-__global__ void seq_read_k(int *buff, long elements, int page_log)
-{
-    long long idx((((blockIdx.y * MAX_GRID_X) + blockIdx.x) * blockDim.x) + threadIdx.x);
-
-    long long page_idx(idx & ~((1 << page_log) - 1));
-    long long cell_idx(idx & ((1 << page_log) - 1));
-    long long final_idx((page_idx & MEM_MASK) | cell_idx);
-
-    if( final_idx >= elements ) {
-        return;
-    }
-
-    if( final_idx < 0 ) {
-        return;
-    }
-
-    //__shared__ int dst[256];
-
-    //printf("idx: %d\n", final_idx);
-    //dst[threadIdx.x] = buff[final_idx];
-    buff[final_idx] = buff[final_idx] + 1;
-}
-
 __global__ void seq_write_k(int *buff, long elements, int page_log)
 {
     long long idx((((blockIdx.y * MAX_GRID_X) + blockIdx.x) * blockDim.x) + threadIdx.x);
 
-    long long page_idx(idx & ~((1 << page_log) - 1));
-    long long cell_idx(idx & ((1 << page_log) - 1));
-    long long final_idx((page_idx & MEM_MASK) | cell_idx);
+    //long long page_idx(idx & ~((1 << page_log) - 1));
+    //long long cell_idx(idx & ((1 << page_log) - 1));
+    long long final_idx(idx << page_log);
 
-    if( final_idx >= elements ) {
+    if( final_idx >= MEM_SIZE ) {
         return;
     }
 
@@ -195,12 +240,12 @@ __global__ void seq_write_k(int *buff, long elements, int page_log)
         return;
     }
 
-    buff[final_idx] = 1;
+    buff[idx] = 1;
 }
 
 int bw_test_GPU(int page_log)
 {
-    long elements(MEM_SIZE);
+    long elements(1 << ELEMENTS_LOG);
     dim3 threads_per_block, blocks_per_grid;  
     
     int *dst(0);
@@ -227,6 +272,16 @@ int bw_test_GPU(int page_log)
     std::cout << elements << " elements in grid" << std::endl;
     std::cout << blocks_per_grid.x << " X " << blocks_per_grid.y << " blocks of 256 threads in grid" << std::endl;
     
+    std::cout << "starting random write AR test.... ";
+    begin_prof_range("r_write_AR");
+    random_write_AR_k<<<blocks_per_grid, threads_per_block>>>(dst, elements, page_log);
+    rc = cudaDeviceSynchronize();
+    end_prof_range("");
+    if( rc != cudaSuccess ) {
+        std::cout << "CUDA Error " << rc << ": " << cudaGetErrorName(rc) << std::endl;
+    } 
+    std::cout << "done!" << std::endl;
+    
     std::cout << "starting random write test.... ";
     begin_prof_range("r_write");
     random_write_k<<<blocks_per_grid, threads_per_block>>>(dst, elements, page_log);
@@ -238,6 +293,14 @@ int bw_test_GPU(int page_log)
     std::cout << "done!" << std::endl;
     
     //return 0;
+    
+    begin_prof_range("r_read_AR");
+    random_read_AR_k<<<blocks_per_grid, threads_per_block>>>(dst, elements, page_log);
+    rc = cudaDeviceSynchronize();
+    end_prof_range("r_read");
+    if( rc != cudaSuccess ) {
+        std::cout << "CUDA Error " << rc << ": " << cudaGetErrorName(rc) << std::endl;
+    } 
     
     begin_prof_range("r_read");
     random_read_k<<<blocks_per_grid, threads_per_block>>>(dst, elements, page_log);
@@ -283,6 +346,8 @@ int main(int argc, char *argv[])
     if( argc > 2 ) {
         page_log = atoi(argv[2]);
     }
+
+    page_log = std::min(page_log, MEM_LOG - ELEMENTS_LOG);
 
     std::cout << "received req_method: " << str_method << ", arg: " << page_log << std::endl;
         
