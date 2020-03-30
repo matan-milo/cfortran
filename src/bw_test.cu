@@ -10,12 +10,45 @@
 #include <limits>
 #include "/usr/local/cuda/include/cuda_runtime_api.h"
 #include "/usr/local/cuda/include/nvToolsExt.h"
+#include "/usr/local/cuda/include/cuComplex.h"
 
 #include "ext_lib.h"
 //#include "../unit_test_utils/src/UnitTestUtils.h"
 
+
+struct cmplxd
+{
+    public:
+        cuDoubleComplex data;
+
+    public:
+        //__host__ __device__ cmplxd() {
+        //    make_cuDoubleComplex(0, 0);
+        //}
+
+        __host__ __device__ cmplxd &operator =(int src) {
+            data.x = src;
+            data.y = 0;
+
+            return *this;
+        }
+
+        __host__ __device__ cmplxd &operator =(cmplxd &src) {
+            data.x = src.data.x;
+            data.y = src.data.y;
+
+            return *this;
+        }
+
+        __host__ __device__ operator int() const {
+            return int(data.x);
+        }
+};
+
+typedef cmplxd  element_t;
+#define ELEMENT_SIZE_LOG 4
 #define ELEMENTS_LOG 22
-#define MEM_LOG 30
+#define MEM_LOG (33 - ELEMENT_SIZE_LOG)
 #define MEM_SIZE ((1 << MEM_LOG))
 #define MEM_MASK (MEM_SIZE - 1)
 #define MAX_ITR 100000 
@@ -24,23 +57,29 @@
 //#define PAGE_SIZE ((1 << PAGE_LOG))
 //#define PAGE_MASK (PAGE_SIZE-1)
 
+//cuDoubleComplex& operator << (cuDoubleComplex& lhs, int rhs)
+//{
+//    lhs = make_cuDoubleComplex(rhs, 0);
+//    return lhs;
+//}
+
 int bw_test_CPU(int page_log)
 {
 	srand(time(NULL));
 
     int i(0), k(0);
 	volatile register int val(0), cntr(0);
-	int *p_buff(0);// = new int[MEM_SIZE];
-	int *p_buff_seq(0);// = new int[MEM_SIZE];
+	element_t *p_buff(0);// = new int[MEM_SIZE];
+	element_t *p_buff_seq(0);// = new int[MEM_SIZE];
     //long long rng(1);
     int PAGE_SIZE(1 << page_log);
     int n_pages(MEM_SIZE >> page_log);
     cudaError_t rc;
 
-    rc = cudaMallocHost((void **) &p_buff, MEM_SIZE * sizeof(int));
-    std::cout << MEM_SIZE << "/" << MEM_SIZE * sizeof(int) << "elements/bytes of page-locked memory allocated. return code: " << rc << std::endl; 
-    rc = cudaMallocHost((void **) &p_buff_seq, MEM_SIZE * sizeof(int));
-    std::cout << MEM_SIZE << "/" << MEM_SIZE * sizeof(int) << "elements/bytes of page-locked memory allocated. return code: " << rc << std::endl; 
+    rc = cudaMallocHost((void **) &p_buff, MEM_SIZE * sizeof(element_t));
+    std::cout << MEM_SIZE << "/" << MEM_SIZE * sizeof(element_t) << "elements/bytes of page-locked memory allocated. return code: " << rc << std::endl; 
+    rc = cudaMallocHost((void **) &p_buff_seq, MEM_SIZE * sizeof(element_t));
+    std::cout << MEM_SIZE << "/" << MEM_SIZE * sizeof(element_t) << "elements/bytes of page-locked memory allocated. return code: " << rc << std::endl; 
 
     cntr = 0;
     begin_prof_range("arithmetics for gauge");
@@ -70,7 +109,7 @@ int bw_test_CPU(int page_log)
 	for(k = 0;k < PAGE_SIZE; k++) {
 		for(i = 0; i < (MEM_SIZE >> page_log); i++) {
 			//int ofst((rand() & MEM_MASK));
-			val = p_buff[(i << page_log) + k];
+			val = int(p_buff[(i << page_log) + k]);
     	    cntr += val;
   		}
 	}
@@ -107,7 +146,7 @@ int bw_test_CPU(int page_log)
 }
 
 
-__global__ void random_read_AR_k(int *buff, int elements, int page_log)
+__global__ void random_read_AR_k(element_t *buff, int elements, int page_log)
 {
     long long idx((((blockIdx.y * MAX_GRID_X) + blockIdx.x) * blockDim.x) + threadIdx.x);
 
@@ -124,13 +163,13 @@ __global__ void random_read_AR_k(int *buff, int elements, int page_log)
         return;
     }
 
-    __shared__ int dst[256];
+    __shared__ element_t dst[256];
 
     dst[threadIdx.x] = idx;
     //buff[final_idx] = buff[final_idx] + 1;
 }
 
-__global__ void random_read_k(int *buff, int elements, int page_log)
+__global__ void random_read_k(element_t *buff, int elements, int page_log)
 {
     long long idx((((blockIdx.y * MAX_GRID_X) + blockIdx.x) * blockDim.x) + threadIdx.x);
 
@@ -147,13 +186,13 @@ __global__ void random_read_k(int *buff, int elements, int page_log)
         return;
     }
 
-    __shared__ int dst[256];
+    __shared__ element_t dst[256];
 
     dst[threadIdx.x] = buff[final_idx];
     //buff[final_idx] = buff[final_idx] + 1;
 }
 
-__global__ void seq_read_k(int *buff, long elements, int page_log)
+__global__ void seq_read_k(element_t *buff, long elements, int page_log)
 {
     long long idx((((blockIdx.y * MAX_GRID_X) + blockIdx.x) * blockDim.x) + threadIdx.x);
 
@@ -169,7 +208,7 @@ __global__ void seq_read_k(int *buff, long elements, int page_log)
         return;
     }
 
-    __shared__ int dst[256];
+    __shared__ element_t dst[256];
 
     //printf("idx: %d\n", final_idx);
     dst[threadIdx.x] = buff[idx];
@@ -177,7 +216,7 @@ __global__ void seq_read_k(int *buff, long elements, int page_log)
 }
 
 
-__global__ void random_write_AR_k(int *buff, int elements, int page_log)
+__global__ void random_write_AR_k(element_t *buff, int elements, int page_log)
 {
     long long idx((((blockIdx.y * MAX_GRID_X) + blockIdx.x) * blockDim.x) + threadIdx.x);
 
@@ -200,7 +239,7 @@ __global__ void random_write_AR_k(int *buff, int elements, int page_log)
 
     //buff[final_idx] = 1;
 }
-__global__ void random_write_k(int *buff, int elements, int page_log)
+__global__ void random_write_k(element_t *buff, int elements, int page_log)
 {
     long long idx((((blockIdx.y * MAX_GRID_X) + blockIdx.x) * blockDim.x) + threadIdx.x);
 
@@ -224,7 +263,7 @@ __global__ void random_write_k(int *buff, int elements, int page_log)
     buff[final_idx] = 1;
 }
 
-__global__ void seq_write_k(int *buff, long elements, int page_log)
+__global__ void seq_write_k(element_t *buff, long elements, int page_log)
 {
     long long idx((((blockIdx.y * MAX_GRID_X) + blockIdx.x) * blockDim.x) + threadIdx.x);
 
@@ -248,19 +287,19 @@ int bw_test_GPU(int page_log)
     long elements(1 << ELEMENTS_LOG);
     dim3 threads_per_block, blocks_per_grid;  
     
-    int *dst(0);
+    element_t *dst(0);
     cudaError_t rc(cudaSuccess);
 
     rc = cudaSetDevice(0);
     if( rc != cudaSuccess ) {
         std::cout << "CUDA dev Error " << rc << std::endl;
     } 
-    rc = cudaMalloc((void **) &dst, MEM_SIZE * sizeof(int));
+    rc = cudaMalloc((void **) &dst, MEM_SIZE * sizeof(element_t));
     if( rc != cudaSuccess ) {
         std::cout << "CUDA Error " << rc << std::endl;
     } 
-    std::cout << "device pointer at " << dst << ". size: " << MEM_SIZE * sizeof(int) << std::endl;
-    rc = cudaMemset(dst, 0, MEM_SIZE);
+    std::cout << "device pointer at " << dst << ". size: " << MEM_SIZE * sizeof(element_t) << std::endl;
+    rc = cudaMemset(dst, 0, MEM_SIZE * sizeof(element_t));
     if( rc != cudaSuccess ) {
         std::cout << "CUDA Error " << rc << std::endl;
     } 
@@ -282,7 +321,7 @@ int bw_test_GPU(int page_log)
     } 
     std::cout << "done!" << std::endl;
     
-    std::cout << "starting random write test.... ";
+    std::cout << "starting random write test.... " << std::endl;
     begin_prof_range("r_write");
     random_write_k<<<blocks_per_grid, threads_per_block>>>(dst, elements, page_log);
     rc = cudaDeviceSynchronize();
@@ -319,6 +358,7 @@ int bw_test_GPU(int page_log)
         std::cout << "CUDA Error " << rc << ": " << cudaGetErrorName(rc) << std::endl;
     } 
     
+    std::cout << "starting sequential read test.... " << std::endl;
     begin_prof_range("s_read");
     seq_read_k<<<blocks_per_grid, threads_per_block>>>(dst, elements, page_log);
     rc = cudaDeviceSynchronize();
