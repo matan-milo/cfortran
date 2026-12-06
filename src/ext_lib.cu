@@ -378,9 +378,14 @@ __global__ void integration_seg_2_kernel(cmplx3 *temp,
     int phi_idx(y_idx / plt);
     int theta_idx(y_idx % plt);
 
-    __shared__ cuDoubleComplex ef_tile_x[TILE_SIZE_Y][TILE_SIZE_X + 1];
-    __shared__ cuDoubleComplex ef_tile_y[TILE_SIZE_Y][TILE_SIZE_X + 1];
-    __shared__ cuDoubleComplex ef_tile_z[TILE_SIZE_Y][TILE_SIZE_X + 1];
+    //__shared__ cuDoubleComplex ef_tile_x[TILE_SIZE_Y][TILE_SIZE_X + 1];
+    //__shared__ cuDoubleComplex ef_tile_y[TILE_SIZE_Y][TILE_SIZE_X + 1];
+    //__shared__ cuDoubleComplex ef_tile_z[TILE_SIZE_Y][TILE_SIZE_X + 1];
+    
+    //WRONG - for timing only:
+    cuDoubleComplex ef_tile_x;
+    cuDoubleComplex ef_tile_y;
+    cuDoubleComplex ef_tile_z;
     
     int tile_write_x(threadIdx.y);
     int tile_write_y(threadIdx.x);
@@ -388,10 +393,14 @@ __global__ void integration_seg_2_kernel(cmplx3 *temp,
 
     cmplx3 c_in(temp[src_idx]);
 
-    ef_tile_x[tile_write_y][tile_write_x] = c_in.x; 
-    ef_tile_y[tile_write_y][tile_write_x] = c_in.y; 
-    ef_tile_z[tile_write_y][tile_write_x] = c_in.z;
+    //ef_tile_x[tile_write_y][tile_write_x] = c_in.x; 
+    //ef_tile_y[tile_write_y][tile_write_x] = c_in.y; 
+    //ef_tile_z[tile_write_y][tile_write_x] = c_in.z;
 
+    // WRONG! - for timing only:
+    ef_tile_x = c_in.x; 
+    ef_tile_y = c_in.y; 
+    ef_tile_z = c_in.z;
     __syncthreads();
 
     if( (theta_idx == 1987) && (phi_idx == 1113)) {
@@ -399,12 +408,20 @@ __global__ void integration_seg_2_kernel(cmplx3 *temp,
     }
     cmplx3 field_out;
 
-    field_out.x.x = ef_tile_x[threadIdx.y][threadIdx.x].x;
-    field_out.x.y = ef_tile_x[threadIdx.y][threadIdx.x].y;
-    field_out.y.x = ef_tile_y[threadIdx.y][threadIdx.x].x;
-    field_out.y.y = ef_tile_y[threadIdx.y][threadIdx.x].y;
-    field_out.z.x = ef_tile_z[threadIdx.y][threadIdx.x].x;
-    field_out.z.y = ef_tile_z[threadIdx.y][threadIdx.x].y;
+    //field_out.x.x = ef_tile_x[threadIdx.y][threadIdx.x].x;
+    //field_out.x.y = ef_tile_x[threadIdx.y][threadIdx.x].y;
+    //field_out.y.x = ef_tile_y[threadIdx.y][threadIdx.x].x;
+    //field_out.y.y = ef_tile_y[threadIdx.y][threadIdx.x].y;
+    //field_out.z.x = ef_tile_z[threadIdx.y][threadIdx.x].x;
+    //field_out.z.y = ef_tile_z[threadIdx.y][threadIdx.x].y;
+
+    //WRONG! - for timing only:
+    field_out.x.x = ef_tile_x.x;
+    field_out.x.y = ef_tile_x.y;
+    field_out.y.x = ef_tile_y.x;
+    field_out.y.y = ef_tile_y.y;
+    field_out.z.x = ef_tile_z.x;
+    field_out.z.y = ef_tile_z.y;
 
     int angle_offset(y_idx - threadIdx.y);
     int patch_offset(patch_idx - threadIdx.x);
@@ -1572,11 +1589,16 @@ void fnlvl_integration_(real **d_C_grid_rhat1,
                         real *k0)
 {
     long long patches(0), elements(0), blocks;
+    int dev_id;
     dim3 threadsPerBlock, blocksPerGrid;
 
 #ifdef SINGLE_PRECISION_INTERP
     std::cout << "-------- ATTENTION! RUNNING IN SINGLE PRECISION MODE! --------" << std::endl;
 #endif
+
+    cudaSetDevice(1);
+    cudaGetDevice(&dev_id);
+    std::cout << "GPU DEVICE ID: " << dev_id << std::endl;
 
     patches = (*ipe) - (*ipb) + 1;
 
